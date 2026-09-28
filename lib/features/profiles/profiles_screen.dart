@@ -21,7 +21,7 @@ class ProfilesScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Add server',
-            onPressed: () => context.push('/profiles/edit'),
+            onPressed: () => context.push('/profiles/new'),
             icon: const Icon(Icons.add),
           ),
         ],
@@ -34,7 +34,7 @@ class ProfilesScreen extends ConsumerWidget {
                   'https://192.168.1.10:9443) with your Portainer login or an '
                   'access token.',
               action: FilledButton.icon(
-                onPressed: () => context.push('/profiles/edit'),
+                onPressed: () => context.push('/profiles/new'),
                 icon: const Icon(Icons.add),
                 label: const Text('Add server'),
               ),
@@ -81,7 +81,7 @@ class ProfilesScreen extends ConsumerWidget {
                             if (context.mounted) context.go('/');
                           case 'edit':
                             if (context.mounted) {
-                              context.push('/profiles/edit', extra: profile);
+                              context.push('/profiles/${profile.id}/edit');
                             }
                           case 'delete':
                             final confirmed = await confirmAction(

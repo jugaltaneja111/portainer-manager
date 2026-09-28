@@ -71,8 +71,19 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       _route('/profiles', (_) => const ProfilesScreen()),
       _route(
-        '/profiles/edit',
-        (state) => ProfileEditScreen(profile: state.extra as ServerProfile?),
+        '/profiles/new',
+        (_) => const ProfileEditScreen(),
+      ),
+      // The id, not the profile object, goes in the route: `extra` objects
+      // don't survive a router refresh (they come back as JSON maps).
+      _route(
+        '/profiles/:id/edit',
+        (state) => ProfileEditScreen(
+          profile: ref
+              .read(profilesProvider)
+              .where((p) => p.id == state.pathParameters['id'])
+              .firstOrNull,
+        ),
       ),
       _route('/environments', (_) => const EnvironmentsScreen()),
       _route(
@@ -160,6 +171,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       _route('/about', (_) => const AboutScreen()),
     ],
   );
-  ref.listen(profilesProvider, (previous, next) => router.refresh());
+  // The redirect only depends on whether any server is saved. Refreshing on
+  // every profile change (e.g. "last connected" after a test) would rebuild
+  // the page stack and break screens that received an `extra` object.
+  ref.listen(profilesProvider, (previous, next) {
+    if ((previous?.isEmpty ?? true) != next.isEmpty) router.refresh();
+  });
   return router;
 });
