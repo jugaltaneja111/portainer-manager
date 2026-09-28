@@ -34,3 +34,4 @@ key.properties
 # OS
 .DS_Store
 dist/
+dist-apk/

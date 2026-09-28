@@ -118,6 +118,17 @@ set. The icon is original: it is not the Portainer or Docker logo.
 | `ios-unsigned.yml` | `v*` tags, manual | `PortainerManager-<version>-unsigned.ipa` |
 | `release.yml` | `v*` tags | GitHub Release with the APK and the unsigned IPA |
 
+**Android release key:** every APK, whether from CI or a local build, is signed
+with one permanent key, so new versions install over old ones. The key lives
+only in `~/.android-keys/ptmanager-release.jks`, with its passwords in
+`ptmanager-release.env` in the same folder, and in the GitHub secrets below.
+**Back up both files.** If they are lost, the next APK can't update the
+installed app: you would have to uninstall it (losing saved servers) and
+switch to a new key. A local signed build:
+`. ~/.android-keys/ptmanager-release.env` followed by the `docker run` command
+below, adding `-e PTR_KEYSTORE_PATH=/keys/ptmanager-release.jks -v
+~/.android-keys:/keys:ro` and passing the other three `PTR_*` variables.
+
 Android signing works like AGH Manager's. Set the repository secrets
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
 `ANDROID_KEY_PASSWORD`. `build.gradle.kts` reads them from the `PTR_KEYSTORE_*`
