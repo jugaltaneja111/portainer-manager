@@ -1,0 +1,45 @@
+name: iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.0
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Build iOS (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+          mkdir -p Payload build/ipa
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry "build/ipa/PortainerManager-${VERSION}-unsigned.ipa" Payload
+          rm -rf Payload
+          echo "IPA_VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PortainerManager-${{ env.IPA_VERSION }}-unsigned-ipa
+          path: build/ipa/*.ipa
+          if-no-files-found: error

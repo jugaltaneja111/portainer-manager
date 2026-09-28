@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Portainer Manager talks to a user-specified self-hosted Portainer.
+     Such servers are frequently reachable only over plain HTTP on a LAN, so
+     cleartext is permitted here instead of a blanket usesCleartextTraffic
+     attribute. Every request goes to the single server the user configured. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,57 @@
+# Disposable Portainer for development and integration tests.
+# Separate from the real Portainer on this host (container `portainer`, ports
+# 9000/9443): own name, own ports, own volumes. Its only Docker environment is
+# a docker:dind sidecar, so nothing here can touch the host's containers.
+# Safe to `docker compose down -v` and wipe.
+#
+#   UI + API  http://localhost:9100  and  https://localhost:9543 (self-signed)
+#   login     admin / testpass12345
+name: ptr-test
+
+services:
+  dind:
+    image: docker:27-dind # pinned; bump deliberately
+    container_name: ptr-test-dind
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: "" # plain tcp://dind:2375, reachable only on this compose network
+    volumes:
+      - dind:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  portainer:
+    image: portainer/portainer-ce:2.45.1 # pinned; bump deliberately
+    container_name: ptr-test
+    restart: unless-stopped
+    # 2.45 otherwise refuses /api/users/admin/init without the X-Setup-Token
+    # printed in its log. Fine for a throwaway instance, never for production.
+    command: ["--no-setup-token"]
+    ports:
+      - "9100:9000"
+      - "9543:9443"
+    volumes:
+      - data:/data
+    depends_on:
+      dind:
+        condition: service_healthy
+
+  init:
+    image: alpine:3.20
+    container_name: ptr-test-init
+    depends_on:
+      - portainer
+    environment:
+      PORTAINER: http://portainer:9000
+      DOCKER_HOST: tcp://dind:2375
+    volumes:
+      - ./scripts/seed-test-portainer.sh:/seed.sh:ro
+    entrypoint: ["/bin/sh", "/seed.sh"]
+
+volumes:
+  dind:
+  data:

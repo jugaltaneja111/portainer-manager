@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Original placeholder icon: three stacked containers. Not the Portainer or Docker logo. -->
+  <rect width="1024" height="1024" fill="#0E2A47"/>
+  <rect x="232" y="604" width="560" height="156" rx="18" fill="#5CB8FF"/>
+  <rect x="294" y="402" width="436" height="156" rx="18" fill="#9AD4FF"/>
+  <rect x="356" y="200" width="312" height="156" rx="18" fill="#D6EEFF"/>
+  <g fill="#0E2A47">
+    <rect x="309" y="650" width="30" height="64" rx="6"/>
+    <rect x="403" y="650" width="30" height="64" rx="6"/>
+    <rect x="497" y="650" width="30" height="64" rx="6"/>
+    <rect x="591" y="650" width="30" height="64" rx="6"/>
+    <rect x="685" y="650" width="30" height="64" rx="6"/>
+    <rect x="356" y="448" width="30" height="64" rx="6"/>
+    <rect x="450" y="448" width="30" height="64" rx="6"/>
+    <rect x="544" y="448" width="30" height="64" rx="6"/>
+    <rect x="638" y="448" width="30" height="64" rx="6"/>
+    <rect x="403" y="246" width="30" height="64" rx="6"/>
+    <rect x="497" y="246" width="30" height="64" rx="6"/>
+    <rect x="591" y="246" width="30" height="64" rx="6"/>
+  </g>
+</svg>

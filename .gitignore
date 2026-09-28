@@ -1,0 +1,35 @@
+# android/ and ios/ are committed. They were generated with
+#   flutter create --platforms=android,ios --org dev.jugal --project-name ptmanager .
+# and patched once by scripts/prepare_platform.py (safe to re-run after a
+# Flutter upgrade regenerates anything).
+
+# Flutter/Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+local.properties
+
+# Local test container data
+/local/
+
+# Local scratch
+.analyze.txt
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Secrets
+key.properties
+*.jks
+*.keystore
+
+# OS
+.DS_Store
