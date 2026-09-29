@@ -7,6 +7,7 @@ import '../../app/env_providers.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/formatters.dart';
+import '../../core/state_tone.dart';
 import '../../data/models/models.dart';
 import '../../widgets/actions.dart';
 import '../../widgets/app_dialogs.dart';
@@ -15,6 +16,7 @@ import '../../widgets/auto_refresh.dart';
 import '../../widgets/form_fields.dart';
 import '../../widgets/state_chip.dart';
 import '../containers/container_actions.dart';
+import '../containers/image_updates.dart';
 import 'stacks_screen.dart';
 
 class StackDetailScreen extends ConsumerWidget {
@@ -236,6 +238,8 @@ class _Body extends ConsumerWidget {
       ..sort((a, b) => a.name.compareTo(b.name));
     final file = ref.watch(stackFileProvider(stack.id));
     final api = ref.watch(activeConnectionProvider).value?.api;
+    final updates = ref.watch(containersWithUpdatesProvider);
+    final outdated = containers.where((c) => updates.contains(c.id)).length;
     final hook = stack.webhookId;
 
     return ListView(
@@ -304,6 +308,26 @@ class _Body extends ConsumerWidget {
             ),
           ),
         ),
+        if (outdated > 0)
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            color: StateTone.warn.background(theme.colorScheme),
+            child: ListTile(
+              leading: Icon(
+                Icons.system_update_alt,
+                color: StateTone.warn.foreground(theme.colorScheme),
+              ),
+              title: Text(outdated == 1
+                  ? '1 container has a newer image'
+                  : '$outdated containers have newer images'),
+              subtitle: const Text('Redeploy with "Re-pull images" on.'),
+              trailing: FilledButton(
+                onPressed: () => _stackAction(context, ref, stack,
+                    stack.isGit ? 'redeploy-git' : 'redeploy'),
+                child: const Text('Update'),
+              ),
+            ),
+          ),
         SectionCard(
           title: 'Containers',
           subtitle: '${containers.where((c) => c.isRunning).length} of '
@@ -321,7 +345,15 @@ class _Body extends ConsumerWidget {
                 dense: true,
                 leading: StateDot(tone: stateTone(c.state, health: c.health)),
                 minLeadingWidth: 12,
-                title: Text(c.composeService ?? c.name),
+                title: Row(
+                  children: [
+                    Flexible(child: Text(c.composeService ?? c.name)),
+                    if (updates.contains(c.id)) ...[
+                      const SizedBox(width: 6),
+                      const UpdateBadge(),
+                    ],
+                  ],
+                ),
                 subtitle: Text('${c.image} · ${c.status}'),
                 trailing: IconButton(
                   icon: const Icon(Icons.more_vert),

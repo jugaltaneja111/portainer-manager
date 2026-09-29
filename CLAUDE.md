@@ -48,6 +48,11 @@ covering standalone Docker environments only. It follows AGH Manager
 - **"Duplicate / edit" with the same name replaces in place.** The original is
   renamed `<name>-old-<ts>`, the new container is created and started, and only
   then is the old one removed. On failure it is renamed back and restarted.
+- **Image updates are detected by comparing digests** (`features/containers/image_updates.dart`),
+  because Portainer CE's `image_status` endpoint is Business Edition only. The
+  registry digest comes from Docker's `/distribution` endpoint and is cached
+  for 30 min per image reference. "Update" is recreate with `PullImage`.
+  Portainer's own container is never updated from the app.
 - **The data model is `PortainerStack`,** so it doesn't clash with Flutter's
   `Stack` widget.
 - **Actions on the Portainer container itself** (stop, kill, remove, recreate)

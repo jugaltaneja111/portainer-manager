@@ -117,6 +117,16 @@ class DockerApi extends ApiBase {
 
   Future<void> pruneContainers() => post('$_p/containers/prune');
 
+  /// The registry's current digest for [reference] (`name:tag`), fetched by
+  /// the Docker engine (`GET /distribution/{name}/json`, a manifest HEAD, so
+  /// it doesn't count against Docker Hub's pull limit).
+  Future<String> registryDigest(String reference) async {
+    final json = await getJson('$_p/distribution/$reference/json');
+    final digest = asTrimmedOrNull(asMap(json['Descriptor'])['digest']);
+    if (digest == null) throw const FormatException('No digest in response');
+    return digest;
+  }
+
   /// `ps` inside the container: titles and rows.
   Future<(List<String>, List<List<String>>)> top(String id) async {
     final json = await getJson('$_p/containers/$id/top');

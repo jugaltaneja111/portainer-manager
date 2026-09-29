@@ -1,5 +1,6 @@
 export 'container.dart';
 export 'environment.dart';
+export 'image_update.dart';
 export 'json_utils.dart';
 export 'live.dart';
 export 'resources.dart';

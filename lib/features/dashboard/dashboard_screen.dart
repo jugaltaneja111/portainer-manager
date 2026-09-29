@@ -11,6 +11,7 @@ import '../../widgets/async_view.dart';
 import '../../widgets/auto_refresh.dart';
 import '../../widgets/form_fields.dart';
 import '../environments/environment_picker.dart';
+import '../containers/image_updates.dart';
 import '../health/health_banner.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -99,6 +100,7 @@ class _DashboardBody extends ConsumerWidget {
             ),
           ),
         const HealthBanner(),
+        const ImageUpdatesBanner(),
         dashboard.when(
           loading: () => const Padding(
             padding: EdgeInsets.all(32),

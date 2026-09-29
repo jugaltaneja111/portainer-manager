@@ -63,7 +63,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
         routes: [
           _route('/', (_) => const DashboardScreen()),
-          _route('/containers', (_) => const ContainersScreen()),
+          _route(
+              '/containers',
+              (state) => ContainersScreen(
+                  initialFilter: state.uri.queryParameters['filter'])),
           _route('/stacks', (_) => const StacksScreen()),
           _route('/images', (_) => const ImagesScreen()),
           _route('/more', (_) => const MoreScreen()),

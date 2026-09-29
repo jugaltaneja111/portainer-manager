@@ -297,6 +297,63 @@ void main() {
       expect(failed.last.error, isNotNull);
     });
 
+    test('image update: detect, recreate with pull, up to date', () async {
+      // An old busybox under a newer tag stands in for "the registry moved on".
+      const reference = 'busybox:1.37';
+      for (final ref in ['busybox:1.36', reference]) {
+        final events =
+            await docker.pullImage(ref, cancelToken: CancelToken()).toList();
+        expect(events.last.done, isTrue, reason: ref);
+      }
+      var images = await docker.images();
+      final old = images.firstWhere((i) => i.repoTags.contains('busybox:1.36'));
+      await docker.tagImage(old.id, repo: 'busybox', tag: '1.37');
+
+      final name = 'it-update-$_suffix';
+      final id = await docker.createContainer(
+        {
+          'Image': reference,
+          'Cmd': ['sleep', '600'],
+        },
+        name: name,
+      );
+      addTearDown(
+          () => _quietly(() => docker.removeContainer(id, force: true)));
+      await docker.startContainer(id);
+
+      final remote = RegistryDigest(
+        digest: await docker.registryDigest(reference),
+        checkedAt: DateTime.now(),
+      );
+      ImageUpdate? statusOf(String imageId) => evaluateImageUpdate(
+            reference: reference,
+            localDigests: images.firstWhere((i) => i.id == imageId).repoDigests,
+            remote: remote,
+          );
+      final before = await docker.inspectContainer(id);
+      expect(statusOf(before.imageId)?.state, ImageUpdateState.available);
+
+      final updated = await docker.recreateContainer(id, pullImage: true);
+      addTearDown(() =>
+          _quietly(() => docker.removeContainer(updated.id, force: true)));
+      images = await docker.images();
+      final after = await docker.inspectContainer(updated.id);
+      expect(after.name, name);
+      expect(after.imageId, isNot(before.imageId));
+      expect(statusOf(after.imageId)?.state, ImageUpdateState.upToDate);
+
+      final pinned = evaluateImageUpdate(
+        reference: 'busybox@${remote.digest}',
+        localDigests: const ['busybox@sha256:x'],
+        remote: null,
+      );
+      expect(pinned?.state, ImageUpdateState.pinned);
+      await expectLater(
+        docker.registryDigest('ghcr.io/does-not-exist-$_suffix/nope:1'),
+        throwsA(isA<AppError>()),
+      );
+    });
+
     test('volumes and networks', () async {
       final volume = await docker.createVolume(name: 'it-vol-$_suffix');
       expect(volume.name, 'it-vol-$_suffix');

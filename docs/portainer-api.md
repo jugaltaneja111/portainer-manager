@@ -50,6 +50,22 @@ The dind environment reports Docker 27.5.
 - Start/stop of a container already in that state → **304**, which the app treats as success.
 - Stop/restart wait up to Docker's 10 s stop timeout when PID 1 ignores SIGTERM.
 
+## Image update checks
+
+- Portainer's own `GET /api/docker/{envId}/containers/{id}/image_status` and
+  `GET /api/stacks/{id}/images_status` return **404 in CE 2.45.1** (Business Edition only).
+- Instead: `GET /api/endpoints/{envId}/docker/distribution/{name:tag}/json` (slashes in the
+  name are fine, unescaped) → `{"Descriptor": {"digest": "sha256:…"}}`. The engine sends a
+  manifest HEAD, which doesn't count against Docker Hub's pull limit. Bare `nginx` and
+  `docker.io/library/nginx` both work.
+- The digest is the index (manifest list) digest, the same one the image's `RepoDigests`
+  (`nginx@sha256:…`) records after a pull by tag. Equal → up to date; different → update.
+- Private registries: Portainer doesn't add credentials to `/distribution`, so they fail
+  (`403 … unauthorized` or `500 Head …: denied`) and show as "can't check".
+- When a tag moves to another local image, `docker ps` shows the container's `Image` as a
+  bare id. The real reference is `Config.Image` from inspect.
+- Updating = recreate with `PullImage: true`.
+
 ## Console (WebSocket)
 
 1. `POST .../docker/containers/{id}/exec` `{"AttachStdin","AttachStdout","AttachStderr","Tty":true,"Cmd":["sh"]}` → `{Id}`.

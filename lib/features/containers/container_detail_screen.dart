@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/env_providers.dart';
+import '../../app/providers.dart';
 import '../../core/formatters.dart';
 import '../../core/state_tone.dart';
 import '../../data/models/models.dart';
@@ -13,6 +14,7 @@ import '../../widgets/auto_refresh.dart';
 import '../../widgets/form_fields.dart';
 import '../../widgets/state_chip.dart';
 import 'container_actions.dart';
+import 'image_updates.dart';
 
 class ContainerDetailScreen extends ConsumerWidget {
   const ContainerDetailScreen({super.key, required this.id});
@@ -217,6 +219,7 @@ class _Overview extends ConsumerWidget {
               ),
             ),
           ),
+          _ImageUpdateCard(c: c),
           SectionCard(
             title: 'Container',
             children: [
@@ -278,6 +281,108 @@ class _Overview extends ConsumerWidget {
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Whether a newer image is out, with an Update button when it is.
+class _ImageUpdateCard extends ConsumerWidget {
+  const _ImageUpdateCard({required this.c});
+
+  final ContainerDetails c;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(settingsProvider.select((s) => s.imageUpdateChecks))) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final update = ref.watch(imageUpdatesProvider)[c.id];
+    final checking = ref.watch(
+      imageUpdateCheckerProvider.select((cache) => cache.checking),
+    );
+    final (IconData icon, StateTone tone, String text) =
+        switch (update?.state) {
+      ImageUpdateState.available => (
+          Icons.system_update_alt,
+          StateTone.warn,
+          'A newer ${c.image} is available.',
+        ),
+      ImageUpdateState.upToDate => (
+          Icons.check_circle_outline,
+          StateTone.good,
+          'Image is up to date.',
+        ),
+      ImageUpdateState.pinned => (
+          Icons.push_pin_outlined,
+          StateTone.idle,
+          'Image is pinned by digest, so it never changes.',
+        ),
+      ImageUpdateState.unknown => (
+          Icons.help_outline,
+          StateTone.idle,
+          'Can\'t check for updates. ${update?.reason ?? ''}'.trim(),
+        ),
+      null => (
+          Icons.update,
+          StateTone.idle,
+          checking ? 'Checking for a newer image…' : 'Not checked yet.',
+        ),
+    };
+    final scheme = theme.colorScheme;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      color: update?.isAvailable ?? false ? tone.background(scheme) : null,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: tone == StateTone.idle
+                  ? scheme.onSurfaceVariant
+                  : tone.foreground(scheme),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                text,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: update?.isAvailable ?? false
+                      ? tone.foreground(scheme)
+                      : null,
+                ),
+              ),
+            ),
+            if (update?.isAvailable ?? false)
+              FilledButton.icon(
+                onPressed: () async {
+                  final newId = await updateContainerImage(
+                    context,
+                    ref,
+                    id: c.id,
+                    name: c.name,
+                    image: c.image,
+                    isPortainer: c.isPortainer,
+                    stack: c.composeProject,
+                  );
+                  if (newId != null && newId != c.id && context.mounted) {
+                    context.pushReplacement('/containers/$newId');
+                  }
+                },
+                icon: const Icon(Icons.system_update_alt, size: 18),
+                label: const Text('Update'),
+              )
+            else if (!checking)
+              IconButton(
+                tooltip: 'Check again',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => recheckImageUpdates(ref),
+              ),
+          ],
+        ),
       ),
     );
   }

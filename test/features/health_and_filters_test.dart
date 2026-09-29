@@ -56,6 +56,15 @@ void main() {
     expect(names(ContainerFilter.unhealthy), ['crash', 'db', 'loop']);
     expect(names(ContainerFilter.all, 'demo'), ['db', 'web']);
     expect(names(ContainerFilter.all, 'IMG/J'), ['job']);
+    expect(
+      filterContainers(
+        containers,
+        filter: ContainerFilter.updates,
+        query: '',
+        updates: {'web0000000000000000', 'job0000000000000000'},
+      ).map((c) => c.name),
+      ['job', 'web'],
+    );
   });
 
   test('stack names follow compose rules', () {

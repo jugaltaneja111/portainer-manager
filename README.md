@@ -15,7 +15,7 @@ and NPM Manager (`../npm-manager`).
 |---|---|
 | Servers | Several profiles, password or `ptr_…` access token, trust Portainer's self-signed certificate, environment switcher |
 | Dashboard | Live counts, host info, disk usage, Portainer version and update notice, health banner |
-| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; recreate with image pull; duplicate/edit (replace in place with rollback); create from scratch or a template |
+| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; image update check against the registry with an Update button (single, bulk, or per stack); recreate with image pull; duplicate/edit (replace in place with rollback); create from scratch or a template |
 | Logs | Follow, tail size, timestamps, stderr in red, filter, share as a file |
 | Stats | Live CPU, memory, network and block I/O charts |
 | Console | `docker exec` or attach over WebSocket, xterm terminal, extra key bar (Esc, Tab, Ctrl, arrows) |

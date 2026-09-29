@@ -46,6 +46,7 @@ class AppSettings {
     this.logTail = 500,
     this.logTimestamps = false,
     this.healthAlerts = true,
+    this.imageUpdateChecks = true,
   });
 
   final AppThemeSetting theme;
@@ -60,6 +61,9 @@ class AppSettings {
   final bool logTimestamps;
   final bool healthAlerts;
 
+  /// Ask registries whether containers' images have newer versions.
+  final bool imageUpdateChecks;
+
   int? environmentFor(String? profileId) =>
       profileId == null ? null : activeEnvironments[profileId];
 
@@ -72,6 +76,7 @@ class AppSettings {
     int? logTail,
     bool? logTimestamps,
     bool? healthAlerts,
+    bool? imageUpdateChecks,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -82,6 +87,7 @@ class AppSettings {
       logTail: logTail ?? this.logTail,
       logTimestamps: logTimestamps ?? this.logTimestamps,
       healthAlerts: healthAlerts ?? this.healthAlerts,
+      imageUpdateChecks: imageUpdateChecks ?? this.imageUpdateChecks,
     );
   }
 }
@@ -100,6 +106,7 @@ class SettingsStore {
   static const _logTailKey = 'settings.logTail';
   static const _logTimestampsKey = 'settings.logTimestamps';
   static const _healthAlertsKey = 'settings.healthAlerts';
+  static const _imageUpdateChecksKey = 'settings.imageUpdateChecks';
 
   AppSettings load() {
     final environments = <String, int>{};
@@ -124,6 +131,7 @@ class SettingsStore {
       logTail: _prefs.getInt(_logTailKey) ?? 500,
       logTimestamps: _prefs.getBool(_logTimestampsKey) ?? false,
       healthAlerts: _prefs.getBool(_healthAlertsKey) ?? true,
+      imageUpdateChecks: _prefs.getBool(_imageUpdateChecksKey) ?? true,
     );
   }
 
@@ -137,6 +145,7 @@ class SettingsStore {
     await _prefs.setInt(_logTailKey, settings.logTail);
     await _prefs.setBool(_logTimestampsKey, settings.logTimestamps);
     await _prefs.setBool(_healthAlertsKey, settings.healthAlerts);
+    await _prefs.setBool(_imageUpdateChecksKey, settings.imageUpdateChecks);
     if (settings.activeProfileId == null) {
       await _prefs.remove(_activeProfileKey);
     } else {
@@ -168,6 +177,9 @@ class SettingsController extends StateNotifier<AppSettings> {
 
   Future<void> setHealthAlerts(bool value) =>
       _update(state.copyWith(healthAlerts: value));
+
+  Future<void> setImageUpdateChecks(bool value) =>
+      _update(state.copyWith(imageUpdateChecks: value));
 
   Future<void> setActiveProfile(String? profileId) => _update(
         profileId == null

@@ -82,6 +82,15 @@ class SettingsScreen extends ConsumerWidget {
                 value: settings.healthAlerts,
                 onChanged: controller.setHealthAlerts,
               ),
+              LabeledSwitch(
+                title: 'Check for image updates',
+                subtitle: 'Asks each image\'s registry (through the server) '
+                    'whether its tag has a newer image, and shows an Update '
+                    'button on containers that are behind. Rechecked every '
+                    '30 minutes.',
+                value: settings.imageUpdateChecks,
+                onChanged: controller.setImageUpdateChecks,
+              ),
             ],
           ),
         ],

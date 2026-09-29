@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/env_providers.dart';
+import '../../app/providers.dart';
 import '../../core/state_tone.dart';
 import '../../data/models/models.dart';
 import '../../widgets/async_view.dart';
@@ -10,8 +11,9 @@ import '../../widgets/auto_refresh.dart';
 import '../../widgets/state_chip.dart';
 import '../environments/environment_picker.dart';
 import 'container_actions.dart';
+import 'image_updates.dart';
 
-enum ContainerFilter { all, running, stopped, unhealthy }
+enum ContainerFilter { all, running, stopped, unhealthy, updates }
 
 extension on ContainerFilter {
   String get label => switch (this) {
@@ -19,9 +21,10 @@ extension on ContainerFilter {
         ContainerFilter.running => 'Running',
         ContainerFilter.stopped => 'Stopped',
         ContainerFilter.unhealthy => 'Problems',
+        ContainerFilter.updates => 'Updates',
       };
 
-  bool matches(ContainerSummary c) => switch (this) {
+  bool matches(ContainerSummary c, Set<String> updates) => switch (this) {
         ContainerFilter.all => true,
         ContainerFilter.running => c.isRunning || c.isPaused,
         ContainerFilter.stopped => !c.isRunning && !c.isPaused,
@@ -29,6 +32,7 @@ extension on ContainerFilter {
             c.state == 'restarting' ||
             c.state == 'dead' ||
             (c.state == 'exited' && !c.status.startsWith('Exited (0)')),
+        ContainerFilter.updates => updates.contains(c.id),
       };
 }
 
@@ -37,10 +41,11 @@ List<ContainerSummary> filterContainers(
   List<ContainerSummary> containers, {
   required ContainerFilter filter,
   required String query,
+  Set<String> updates = const {},
 }) {
   final needle = query.trim().toLowerCase();
   final result = containers.where((c) {
-    if (!filter.matches(c)) return false;
+    if (!filter.matches(c, updates)) return false;
     if (needle.isEmpty) return true;
     return c.name.toLowerCase().contains(needle) ||
         c.image.toLowerCase().contains(needle) ||
@@ -52,7 +57,10 @@ List<ContainerSummary> filterContainers(
 }
 
 class ContainersScreen extends ConsumerStatefulWidget {
-  const ContainersScreen({super.key});
+  const ContainersScreen({super.key, this.initialFilter});
+
+  /// A [ContainerFilter] name from the route, e.g. `?filter=updates`.
+  final String? initialFilter;
 
   @override
   ConsumerState<ContainersScreen> createState() => _ContainersScreenState();
@@ -65,6 +73,24 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
   final Set<String> _selected = {};
 
   bool get _selecting => _selected.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyInitialFilter();
+  }
+
+  @override
+  void didUpdateWidget(ContainersScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFilter != widget.initialFilter) _applyInitialFilter();
+  }
+
+  void _applyInitialFilter() {
+    for (final filter in ContainerFilter.values) {
+      if (filter.name == widget.initialFilter) _filter = filter;
+    }
+  }
 
   @override
   void dispose() {
@@ -100,6 +126,12 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
   Widget build(BuildContext context) {
     final containers = ref.watch(containersProvider);
     final all = containers.value ?? const <ContainerSummary>[];
+    final updates = ref.watch(containersWithUpdatesProvider);
+    final checkingUpdates = ref.watch(
+      imageUpdateCheckerProvider.select((cache) => cache.checking),
+    );
+    final checksOn =
+        ref.watch(settingsProvider.select((s) => s.imageUpdateChecks));
 
     return Scaffold(
       appBar: _selecting
@@ -137,6 +169,21 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
           : AppBar(
               title: const EnvironmentTitle('Containers'),
               actions: [
+                if (checksOn)
+                  checkingUpdates
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Check for image updates',
+                          icon: const Icon(Icons.update),
+                          onPressed: () => recheckImageUpdates(ref),
+                        ),
                 IconButton(
                   tooltip: _groupByStack ? 'Flat list' : 'Group by stack',
                   icon: Icon(_groupByStack
@@ -181,19 +228,47 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
               child: Row(
                 children: [
                   for (final filter in ContainerFilter.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(
-                          '${filter.label} (${all.where(filter.matches).length})',
+                    if (filter != ContainerFilter.updates ||
+                        updates.isNotEmpty ||
+                        _filter == filter)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          label: Text(
+                            '${filter.label} '
+                            '(${all.where((c) => filter.matches(c, updates)).length})',
+                          ),
+                          selected: _filter == filter,
+                          onSelected: (_) => setState(() => _filter = filter),
                         ),
-                        selected: _filter == filter,
-                        onSelected: (_) => setState(() => _filter = filter),
                       ),
-                    ),
                 ],
               ),
             ),
+            if (_filter == ContainerFilter.updates && updates.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        updates.length == 1
+                            ? '1 container has a newer image.'
+                            : '${updates.length} containers have newer images.',
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => updateContainerImages(
+                        context,
+                        ref,
+                        all.where((c) => updates.contains(c.id)).toList(),
+                      ),
+                      icon: const Icon(Icons.system_update_alt, size: 18),
+                      label: const Text('Update all'),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _refresh,
@@ -205,6 +280,7 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
                       list,
                       filter: _filter,
                       query: _search.text,
+                      updates: updates,
                     );
                     if (visible.isEmpty) {
                       return ListView(
@@ -218,11 +294,11 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
                       );
                     }
                     return _groupByStack
-                        ? _grouped(visible)
+                        ? _grouped(visible, updates)
                         : ListView.builder(
                             itemCount: visible.length,
                             itemBuilder: (context, index) =>
-                                _row(visible[index]),
+                                _row(visible[index], updates),
                           );
                   },
                 ),
@@ -234,7 +310,7 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
     );
   }
 
-  Widget _grouped(List<ContainerSummary> visible) {
+  Widget _grouped(List<ContainerSummary> visible, Set<String> updates) {
     final groups = <String, List<ContainerSummary>>{};
     for (final container in visible) {
       groups
@@ -257,14 +333,15 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
               style: Theme.of(context).textTheme.titleSmall,
             ),
           ),
-          for (final container in groups[key]!) _row(container),
+          for (final container in groups[key]!) _row(container, updates),
         ],
       ],
     );
   }
 
-  Widget _row(ContainerSummary c) {
+  Widget _row(ContainerSummary c, Set<String> updates) {
     final theme = Theme.of(context);
+    final hasUpdate = updates.contains(c.id);
     final health = c.health;
     final selected = _selected.contains(c.id);
     final ports = c.publishedPorts;
@@ -288,6 +365,10 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
                   ? StateTone.good
                   : (health == 'starting' ? StateTone.warn : StateTone.bad),
             ),
+          ],
+          if (hasUpdate) ...[
+            const SizedBox(width: 6),
+            const UpdateBadge(),
           ],
         ],
       ),
@@ -315,7 +396,7 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
           ? null
           : IconButton(
               icon: const Icon(Icons.more_vert),
-              onPressed: () => _quickActions(c),
+              onPressed: () => _quickActions(c, hasUpdate),
             ),
       onTap: _selecting
           ? () => _toggle(c.id)
@@ -324,7 +405,7 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
     );
   }
 
-  Future<void> _quickActions(ContainerSummary c) async {
+  Future<void> _quickActions(ContainerSummary c, bool hasUpdate) async {
     final target =
         ContainerRef(id: c.id, name: c.name, isPortainer: c.isPortainer);
     final choice = await showModalBottomSheet<String>(
@@ -339,6 +420,13 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
                   Text(c.name, style: Theme.of(context).textTheme.titleMedium),
               subtitle: Text(c.image),
             ),
+            if (hasUpdate)
+              ListTile(
+                leading: const Icon(Icons.system_update_alt),
+                title: const Text('Update image'),
+                subtitle: const Text('Pull the newest image and recreate'),
+                onTap: () => Navigator.of(context).pop('update'),
+              ),
             for (final action in ContainerAction.forState(c.state))
               ListTile(
                 leading: Icon(action.icon),
@@ -371,6 +459,17 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
     switch (choice) {
       case 'logs' || 'stats' || 'console':
         context.push('/containers/${c.id}/$choice');
+      case 'update':
+        await updateContainerImage(
+          context,
+          ref,
+          id: c.id,
+          name: c.name,
+          image:
+              ref.read(imageUpdateCheckerProvider).references[c.id] ?? c.image,
+          isPortainer: c.isPortainer,
+          stack: c.composeProject,
+        );
       default:
         final action =
             ContainerAction.values.firstWhere((a) => a.name == choice);
