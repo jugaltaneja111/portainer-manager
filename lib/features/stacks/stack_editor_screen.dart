@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 import '../../app/env_providers.dart';
 import '../../app/providers.dart';
 import '../../core/errors.dart';
+import '../../core/formatters.dart';
+import '../../data/api/portainer_api.dart';
 import '../../data/models/models.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/async_view.dart';
@@ -53,6 +55,25 @@ String newWebhookId([Random? random]) {
       '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
+/// True when [latest], the stack as it is on the server now, was changed by
+/// someone else since the editor loaded [opened], and saving would undo that.
+/// A server copy that equals one of [own], what this editor is about to save
+/// or tried to save before, is no conflict: a deploy can fail, or its answer
+/// get lost, after Portainer has stored the file.
+bool stackChangedElsewhere({
+  required StackSnapshot opened,
+  required StackSnapshot latest,
+  required List<(String composeFile, List<EnvVar> env)> own,
+}) {
+  final file = latest.composeFile;
+  if (file != opened.composeFile && own.every((o) => o.$1 != file)) return true;
+  final variables = EnvVar.toLines(latest.stack.env);
+  return variables != EnvVar.toLines(opened.stack.env) &&
+      own.every((o) => EnvVar.toLines(o.$2) != variables);
+}
+
+enum _Conflict { load, overwrite }
+
 class StackEditorScreen extends ConsumerWidget {
   const StackEditorScreen({super.key, this.stackId, this.draft});
 
@@ -64,19 +85,13 @@ class StackEditorScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final id = stackId;
     if (id == null) return _Editor(draft: draft);
-    final stack = ref.watch(stackDetailsProvider(id));
-    final file = ref.watch(stackFileProvider(id));
-    if (stack.hasValue && (file.hasValue || stack.value!.isGit)) {
-      return _Editor(existing: stack.value, existingFile: file.value ?? '');
-    }
+    final snapshot = ref.watch(stackForEditingProvider(id));
+    if (snapshot.hasValue) return _Editor(opened: snapshot.value);
     return Scaffold(
       appBar: AppBar(title: const Text('Edit stack')),
       body: AsyncView(
-        value: stack.hasError ? stack : file,
-        onRetry: () {
-          ref.invalidate(stackDetailsProvider(id));
-          ref.invalidate(stackFileProvider(id));
-        },
+        value: snapshot,
+        onRetry: () => ref.invalidate(stackForEditingProvider(id)),
         builder: (context, _) =>
             const Center(child: CircularProgressIndicator()),
       ),
@@ -85,10 +100,10 @@ class StackEditorScreen extends ConsumerWidget {
 }
 
 class _Editor extends ConsumerStatefulWidget {
-  const _Editor({this.existing, this.existingFile = '', this.draft});
+  const _Editor({this.opened, this.draft});
 
-  final PortainerStack? existing;
-  final String existingFile;
+  /// The existing stack when editing one.
+  final StackSnapshot? opened;
   final StackDraft? draft;
 
   @override
@@ -110,22 +125,32 @@ class _EditorState extends ConsumerState<_Editor> {
 
   _Source _source = _Source.editor;
   bool _pullImage = false;
-  bool _prune = false;
+
+  /// Null until the switch is touched: the stack's saved setting applies.
+  bool? _pruneChoice;
   bool _webhook = false;
   bool _busy = false;
   String? _error;
 
-  bool get _editing => widget.existing != null;
-  bool get _gitStack => widget.existing?.isGit ?? false;
+  /// What earlier, failed tries sent.
+  final List<(String, List<EnvVar>)> _sent = [];
+
+  /// The server's version this editor's text is based on.
+  late StackSnapshot? _opened = widget.opened;
+
+  PortainerStack? get _existing => _opened?.stack;
+  bool get _editing => _opened != null;
+  bool get _gitStack => _existing?.isGit ?? false;
+  bool get _prune => _pruneChoice ?? _existing?.prune ?? false;
 
   @override
   void initState() {
     super.initState();
-    final existing = widget.existing;
+    final existing = _existing;
     final draft = widget.draft;
     _name = TextEditingController(text: existing?.name ?? draft?.name ?? '');
     _compose = TextEditingController(
-      text: existing != null ? widget.existingFile : (draft?.composeFile ?? ''),
+      text: _opened?.composeFile ?? draft?.composeFile ?? '',
     );
     _env = TextEditingController(
       text: existing == null ? '' : EnvVar.toLines(existing.env),
@@ -192,6 +217,64 @@ class _EditorState extends ConsumerState<_Editor> {
     return null;
   }
 
+  /// Looks at the server once more before saving. Returns the version to save
+  /// over, or null when the user chose not to save.
+  Future<StackSnapshot?> _checkForNewerVersion(
+    PortainerApi api,
+    StackSnapshot opened,
+    List<EnvVar> env,
+  ) async {
+    final latest = await fetchStackSnapshot(api, opened.stack.id);
+    if (!stackChangedElsewhere(
+      opened: opened,
+      latest: latest,
+      own: [(_gitStack ? '' : _compose.text, env), ..._sent],
+    )) {
+      return latest;
+    }
+    if (!mounted) return null;
+    final stack = latest.stack;
+    final by = stack.updatedBy;
+    final choice = await showDialog<_Conflict>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('This stack was changed elsewhere'),
+        content: Text(
+          '${stack.name} was updated '
+          '${stack.updated == null ? '' : 'on ${formatDateTime(stack.updated)} '}'
+          '${by == null ? '' : 'by $by '}'
+          'after you opened it here.\n\n'
+          'Loading the newer version drops your changes. Saving yours '
+          'replaces the newer version.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Keep editing'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(_Conflict.overwrite),
+            child: const Text('Save mine'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(_Conflict.load),
+            child: const Text('Load newer'),
+          ),
+        ],
+      ),
+    );
+    if (choice == _Conflict.overwrite) return latest;
+    if (choice == _Conflict.load && mounted) {
+      setState(() {
+        _opened = latest;
+        _compose.text = latest.composeFile;
+        _env.text = EnvVar.toLines(stack.env);
+        _pruneChoice = null;
+      });
+    }
+    return null;
+  }
+
   Future<void> _submit() async {
     final validation = _validate();
     if (validation != null) {
@@ -207,7 +290,21 @@ class _EditorState extends ConsumerState<_Editor> {
       final api = scope.api;
       final env = _collectEnv();
       PortainerStack result;
-      final existing = widget.existing;
+      PortainerStack? existing;
+      final opened = _opened;
+      if (opened != null) {
+        final latest = await _checkForNewerVersion(api, opened, env);
+        if (!mounted) return;
+        if (latest == null) {
+          setState(() => _busy = false);
+          return;
+        }
+        // From here on this is the version being saved over. It also has the
+        // current prune setting and Git reference.
+        _opened = latest;
+        existing = latest.stack;
+        _sent.add((_gitStack ? '' : _compose.text, env));
+      }
       if (existing != null && existing.isGit) {
         result = await api.redeployGitStack(
           existing.id,
@@ -271,7 +368,7 @@ class _EditorState extends ConsumerState<_Editor> {
     final label = _editing ? (_gitStack ? 'Redeploy' : 'Update') : 'Deploy';
     return Scaffold(
       appBar: AppBar(
-        title: Text(_editing ? 'Edit ${widget.existing!.name}' : 'New stack'),
+        title: Text(_editing ? 'Edit ${_existing!.name}' : 'New stack'),
         actions: [
           TextButton(onPressed: _busy ? null : _submit, child: Text(label)),
         ],
@@ -389,11 +486,10 @@ class _EditorState extends ConsumerState<_Editor> {
                     'pulls the latest commit and redeploys.',
                 children: [
                   InfoRow(
-                      label: 'Repository',
-                      value: widget.existing!.gitConfig!.url),
+                      label: 'Repository', value: _existing!.gitConfig!.url),
                   InfoRow(
                     label: 'Reference',
-                    value: widget.existing!.gitConfig!.referenceName,
+                    value: _existing!.gitConfig!.referenceName,
                   ),
                 ],
               ),
@@ -459,7 +555,7 @@ class _EditorState extends ConsumerState<_Editor> {
                     subtitle: 'Remove containers of services no longer in '
                         'the file.',
                     value: _prune,
-                    onChanged: (value) => setState(() => _prune = value),
+                    onChanged: (value) => setState(() => _pruneChoice = value),
                   ),
                 ],
               ),

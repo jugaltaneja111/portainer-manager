@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../widgets/actions.dart';
 import '../../widgets/app_dialogs.dart';
+import 'container_updater.dart';
 
 enum ContainerAction {
   start('Start', Icons.play_arrow),
@@ -299,15 +300,18 @@ Future<String?> recreateContainer(
   final connection = await ref.read(activeConnectionProvider.future);
   if (env == null || connection == null || !context.mounted) return null;
   String? newId;
+  final status = ValueNotifier<String?>(null);
   await runAction(
     context,
     ref,
     () async {
-      final created = await connection.api
-          .docker(env.id)
-          .recreateContainer(target.id, pullImage: pull);
-      newId = created.id;
+      newId = await ContainerUpdater(connection.api.docker(env.id)).recreate(
+        target.id,
+        pullImage: pull,
+        onStatus: (text) => status.value = text,
+      );
     },
+    status: status,
     progress: pull ? 'Pulling image and recreating…' : 'Recreating…',
     success: '${target.name} recreated.',
   );

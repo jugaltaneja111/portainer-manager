@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../../core/errors.dart';
+import '../../core/http_client.dart';
 import '../models/models.dart';
 import '../stream/docker_log_decoder.dart';
 import '../stream/json_lines.dart';
@@ -63,10 +65,16 @@ class DockerApi extends ApiBase {
 
   Future<void> startContainer(String id) => post('$_p/containers/$id/start');
 
-  Future<void> stopContainer(String id) => post('$_p/containers/$id/stop');
+  /// Waits for the container's own stop timeout, which can be minutes.
+  Future<void> stopContainer(String id) => post(
+        '$_p/containers/$id/stop',
+        receiveTimeout: kLongOperationTimeout,
+      );
 
-  Future<void> restartContainer(String id) =>
-      post('$_p/containers/$id/restart');
+  Future<void> restartContainer(String id) => post(
+        '$_p/containers/$id/restart',
+        receiveTimeout: kLongOperationTimeout,
+      );
 
   Future<void> killContainer(String id) => post('$_p/containers/$id/kill');
 
@@ -104,6 +112,10 @@ class DockerApi extends ApiBase {
 
   /// Portainer's recreate: same config, optionally with a freshly pulled
   /// image. Needs the full container id. Returns the new container.
+  ///
+  /// Portainer answers only when everything is done, and carries on when the
+  /// caller stops waiting. Screens use `ContainerUpdater`, which copes with
+  /// both.
   Future<ContainerDetails> recreateContainer(
     String fullId, {
     bool pullImage = false,
@@ -112,6 +124,7 @@ class DockerApi extends ApiBase {
         await postJson(
           '$_helpers/containers/$fullId/recreate',
           data: {'PullImage': pullImage},
+          receiveTimeout: kLongOperationTimeout,
         ),
       );
 
@@ -235,6 +248,24 @@ class DockerApi extends ApiBase {
 
   // ---- images ----
 
+  /// The registries saved in Portainer that this environment may use. Unlike
+  /// `/api/registries` this is not limited to administrators.
+  Future<List<Registry>> registries() async {
+    final list = await getJsonList('/api/endpoints/$environmentId/registries');
+    return list
+        .map((item) => Registry.fromJson(asMap(item)))
+        .toList(growable: false);
+  }
+
+  /// The saved registry whose login fits [reference], or null.
+  Future<int?> registryIdFor(String reference) async {
+    try {
+      return matchRegistry(reference, await registries())?.id;
+    } on AppError {
+      return null; // Pull anonymously, as before.
+    }
+  }
+
   Future<List<ImageSummary>> images() async {
     final list = await getJsonList('$_p/images/json');
     return list
@@ -272,6 +303,7 @@ class DockerApi extends ApiBase {
         ),
       },
       cancelToken: cancelToken,
+      receiveTimeout: kLongOperationTimeout,
     );
     final layers = <String, (int, int)>{};
     var status = 'Pulling $image:$tag';
@@ -413,9 +445,18 @@ class DockerApi extends ApiBase {
 
   Future<void> pruneNetworks() => post('$_p/networks/prune');
 
-  Future<void> connectNetwork(String networkId, String containerId) => post(
+  /// [endpoint] is the Engine's `EndpointSettings`: aliases, static IP, ….
+  Future<void> connectNetwork(
+    String networkId,
+    String containerId, {
+    Map<String, dynamic> endpoint = const {},
+  }) =>
+      post(
         '$_p/networks/$networkId/connect',
-        data: {'Container': containerId},
+        data: {
+          'Container': containerId,
+          if (endpoint.isNotEmpty) 'EndpointConfig': endpoint,
+        },
       );
 
   Future<void> disconnectNetwork(
@@ -427,6 +468,58 @@ class DockerApi extends ApiBase {
         '$_p/networks/$networkId/disconnect',
         data: {'Container': containerId, 'Force': force},
       );
+}
+
+/// The registry host and repository path of an image, the way Docker reads
+/// them: `nginx:alpine` → `docker.io`, `library/nginx`.
+(String, String) imageRepository(String reference) {
+  final name = splitImageReference(splitImageReference(reference).$1).$1;
+  final slash = name.indexOf('/');
+  final first = slash < 0 ? '' : name.substring(0, slash);
+  if (first.contains('.') || first.contains(':') || first == 'localhost') {
+    final host = first == 'index.docker.io' ? 'docker.io' : first;
+    final path = name.substring(slash + 1);
+    return (
+      host,
+      host == 'docker.io' && !path.contains('/') ? 'library/$path' : path,
+    );
+  }
+  return ('docker.io', slash < 0 ? 'library/$name' : name);
+}
+
+/// The registry in [registries] that has a login for [reference]. Follows
+/// Portainer's own rules: the host must be the same and a path in the
+/// registry's URL must match; Docker Hub prefers the account that owns the
+/// repository.
+Registry? matchRegistry(String reference, List<Registry> registries) {
+  final (host, path) = imageRepository(reference);
+  Registry? best;
+  var bestScore = -1;
+  for (final registry in registries) {
+    if (!registry.authentication) continue;
+    final url = registry.url
+        .replaceFirst(RegExp(r'^https?://'), '')
+        .replaceAll(RegExp(r'^/+|/+$'), '');
+    final slash = url.indexOf('/');
+    final registryHost = slash < 0 ? url : url.substring(0, slash);
+    final registryPath = slash < 0 ? '' : url.substring(slash + 1);
+    if (registryHost.toLowerCase() != host.toLowerCase()) continue;
+    if (registryPath.isNotEmpty &&
+        path != registryPath &&
+        !path.startsWith('$registryPath/')) {
+      continue;
+    }
+    var score = registryPath.length;
+    if (registry.username.isNotEmpty &&
+        path.startsWith('${registry.username}/')) {
+      score += 1000;
+    }
+    if (score > bestScore) {
+      best = registry;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 /// Splits `registry:5000/repo/name:tag@digest` into image and tag. A colon

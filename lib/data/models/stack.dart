@@ -107,6 +107,7 @@ class PortainerStack {
     this.createdBy,
     this.updatedBy,
     this.fromAppTemplate = false,
+    this.prune = false,
   });
 
   final int id;
@@ -131,6 +132,10 @@ class PortainerStack {
   final String? createdBy;
   final String? updatedBy;
   final bool fromAppTemplate;
+
+  /// The saved "prune services" option. Every update stores the value it is
+  /// sent, so this has to be passed along to keep it.
+  final bool prune;
 
   bool get isActive => status == 1;
 
@@ -181,6 +186,7 @@ class PortainerStack {
       createdBy: asTrimmedOrNull(json['CreatedBy']),
       updatedBy: asTrimmedOrNull(json['UpdatedBy']),
       fromAppTemplate: asBool(json['FromAppTemplate']),
+      prune: asBool(asMap(json['Option'])['Prune']),
     );
   }
 }

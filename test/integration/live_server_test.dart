@@ -24,7 +24,9 @@ import 'package:ptmanager/data/api/docker_api.dart';
 import 'package:ptmanager/data/api/exec_socket.dart';
 import 'package:ptmanager/data/api/portainer_api.dart';
 import 'package:ptmanager/data/models/models.dart';
+import 'package:ptmanager/features/containers/container_deployer.dart';
 import 'package:ptmanager/features/containers/container_form.dart';
+import 'package:ptmanager/features/containers/container_updater.dart';
 
 final String? _url = Platform.environment['PTR_TEST_URL'];
 final String _user = Platform.environment['PTR_TEST_USER'] ?? 'admin';
@@ -185,6 +187,197 @@ void main() {
       expect(copy.mounts.map((m) => m.destination),
           details.mounts.map((m) => m.destination));
       expect(copy.restartPolicy, details.restartPolicy);
+    });
+
+    group('edit in place', () {
+      late String name;
+      late ContainerDetails original;
+
+      setUp(() async {
+        name = 'it-edit-$_suffix';
+        final octet = 16 + DateTime.now().second;
+        final front = await docker.createNetwork(
+            name: '$name-front', subnet: '10.77.$octet.0/24');
+        final back = await docker.createNetwork(name: '$name-back');
+        final id = await docker.createContainer({
+          'Image': 'alpine:3.20',
+          'Cmd': ['sh', '-c', 'echo "it\'s up" > /anon/f; exec sleep 600'],
+          'Env': ['A=1', 'MULTI=one\ntwo'],
+          'Labels': {
+            'com.docker.compose.project': 'it-project',
+            'team': 'ops',
+          },
+          'Volumes': {'/anon': <String, dynamic>{}},
+          'StopTimeout': 1,
+          'Healthcheck': {
+            'Test': ['CMD', 'true'],
+            'Interval': 1000000000,
+          },
+          'HostConfig': {
+            'NetworkMode': '$name-front',
+            'PortBindings': {
+              '80/tcp': [
+                {'HostIp': '127.0.0.1', 'HostPort': '18099'},
+              ],
+            },
+            'Devices': [
+              {
+                'PathOnHost': '/dev/null',
+                'PathInContainer': '/dev/it-null',
+                'CgroupPermissions': 'rwm',
+              },
+            ],
+            'CapAdd': ['NET_ADMIN'],
+            'Dns': ['1.1.1.1'],
+            'ExtraHosts': ['nas:192.0.2.7'],
+            'Tmpfs': {'/scratch': 'size=1m'},
+            'ShmSize': 33554432,
+            'Sysctls': {'net.core.somaxconn': '1024'},
+            'LogConfig': {
+              'Type': 'json-file',
+              'Config': {'max-size': '1m'},
+            },
+            'RestartPolicy': {'Name': 'on-failure', 'MaximumRetryCount': 2},
+            'Memory': 64 * 1024 * 1024,
+            'NanoCpus': 125000000,
+          },
+          'NetworkingConfig': {
+            'EndpointsConfig': {
+              '$name-front': {
+                'Aliases': ['front-alias'],
+                'IPAMConfig': {'IPv4Address': '10.77.$octet.9'},
+              },
+            },
+          },
+        }, name: name);
+        await docker.connectNetwork(back, id, endpoint: {
+          'Aliases': ['back-alias'],
+        });
+        await docker.startContainer(id);
+        original = await docker.inspectContainer(id);
+        addTearDown(() async {
+          for (final c in await docker.containers()) {
+            if (c.name.startsWith(name)) {
+              await _quietly(() => docker.removeContainer(c.id, force: true));
+            }
+          }
+          await _quietly(() => docker.removeNetwork(front));
+          await _quietly(() => docker.removeNetwork(back));
+        });
+      });
+
+      void expectSameSettings(ContainerDetails copy) {
+        for (final key in [
+          'Devices',
+          'CapAdd',
+          'Dns',
+          'ExtraHosts',
+          'Tmpfs',
+          'ShmSize',
+          'Sysctls',
+          'LogConfig',
+          'RestartPolicy',
+          'PortBindings',
+          'Memory',
+          'MemorySwap',
+          'NanoCpus',
+          'NetworkMode',
+        ]) {
+          expect(copy.hostConfig[key], original.hostConfig[key], reason: key);
+        }
+        for (final key in ['Cmd', 'Labels', 'Healthcheck', 'StopTimeout']) {
+          expect(copy.config[key], original.config[key], reason: key);
+        }
+        Map<String, dynamic> networks(ContainerDetails c) =>
+            asMap(asMap(c.raw['NetworkSettings'])['Networks']);
+        expect(networks(copy).keys, unorderedEquals(networks(original).keys));
+        for (final network in networks(original).keys) {
+          final before = asMap(networks(original)[network]);
+          final after = asMap(networks(copy)[network]);
+          expect(after['Aliases'], before['Aliases'], reason: network);
+          expect(after['IPAMConfig'], before['IPAMConfig'], reason: network);
+        }
+        String? anonymous(ContainerDetails c) =>
+            c.mounts.firstWhere((m) => m.destination == '/anon').name;
+        expect(anonymous(copy), anonymous(original));
+      }
+
+      test('keeps everything the form does not show', () async {
+        final form = ContainerForm.fromDetails(original);
+        form.env = [...form.env, 'B=2'];
+        final deployed =
+            await ContainerDeployer(docker).deploy(form, source: original);
+        final copy = await docker.inspectContainer(deployed.id);
+        expect(copy.name, name);
+        expect(copy.running, isTrue);
+        expect(copy.env, containsAll(['A=1', 'B=2', 'MULTI=one\ntwo']));
+        expectSameSettings(copy);
+        final names = (await docker.containers()).map((c) => c.name);
+        expect(names.where((n) => n.startsWith(name)), [name]);
+      });
+
+      test('restores the original when the new one can\'t start', () async {
+        final form = ContainerForm.fromDetails(original)
+          ..command = '/does/not/exist';
+        await expectLater(
+          ContainerDeployer(docker).deploy(form, source: original),
+          throwsA(isA<AppError>().having(
+              (e) => e.message, 'message', contains('back and running'))),
+        );
+        final after = await docker.inspectContainer(original.id);
+        expect(after.name, name);
+        expect(after.running, isTrue);
+        expectSameSettings(after);
+        final names = (await docker.containers()).map((c) => c.name);
+        expect(names.where((n) => n.startsWith(name)), [name]);
+      });
+
+      test('restores the original when the new one ends at once', () async {
+        final form = ContainerForm.fromDetails(original)..command = 'false';
+        await expectLater(
+          ContainerDeployer(docker).deploy(form, source: original),
+          throwsA(isA<AppError>()),
+        );
+        final after = await docker.inspectContainer(original.id);
+        expect(after.name, name);
+        expect(after.running, isTrue);
+      });
+
+      test('the updater pulls, recreates and reports progress', () async {
+        final statuses = <String>[];
+        final id = await ContainerUpdater(docker).recreate(
+          original.id,
+          pullImage: true,
+          onStatus: statuses.add,
+        );
+        final copy = await docker.inspectContainer(id);
+        expect(copy.name, name);
+        expect(copy.running, isTrue);
+        expect(statuses.first, contains('Pulling alpine:3.20'));
+        expect(statuses.last, contains('Recreating'));
+      });
+    });
+
+    test('a stack keeps its saved prune option', () async {
+      const file = 'services:\n  app:\n    image: alpine:3.20\n'
+          '    command: sleep 3600\n';
+      var stack = await api.createComposeStack(
+        environmentId: docker.environmentId,
+        name: 'it-prune-$_suffix',
+        composeFile: file,
+      );
+      addTearDown(() => _quietly(() =>
+          api.deleteStack(stack.id, environmentId: docker.environmentId)));
+      stack = await _settled(api, stack.id);
+      expect(stack.prune, isFalse);
+      await api.updateStack(
+        stack.id,
+        environmentId: docker.environmentId,
+        composeFile: file,
+        env: const [],
+        prune: true,
+      );
+      expect((await _settled(api, stack.id)).prune, isTrue);
     });
 
     test('console over the exec WebSocket (JWT and access token)', () async {

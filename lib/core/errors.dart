@@ -13,6 +13,10 @@ enum AppErrorKind {
   network,
   timeout,
   tls,
+
+  /// Cloudflare Access (or another login in front of the server) answered
+  /// in place of Portainer.
+  accessLogin,
   cancelled,
   unknown,
 }
@@ -27,6 +31,10 @@ class AppError implements Exception {
 
   bool get isUnsupported => kind == AppErrorKind.unsupported;
   bool get isAuthFailure => kind == AppErrorKind.auth;
+
+  /// The server's settings in the app are the place to fix this.
+  bool get needsServerSettings =>
+      kind == AppErrorKind.auth || kind == AppErrorKind.accessLogin;
   bool get isNotFound => kind == AppErrorKind.notFound;
   bool get isOffline =>
       kind == AppErrorKind.network || kind == AppErrorKind.timeout;
@@ -57,6 +65,8 @@ class AppError implements Exception {
         return 'Request timed out';
       case AppErrorKind.tls:
         return 'TLS problem';
+      case AppErrorKind.accessLogin:
+        return 'Blocked in front of Portainer';
       case AppErrorKind.cancelled:
         return 'Cancelled';
       case AppErrorKind.unknown:
@@ -202,6 +212,16 @@ class AppError implements Exception {
         cause: cause,
       );
     }
+    if (status == 504 || status == 524) {
+      // A proxy (524 is Cloudflare's) gave up waiting; Portainer carries on.
+      return AppError(
+        AppErrorKind.timeout,
+        'The proxy in front of the server stopped waiting for an answer. '
+        'Portainer may still be working on it.',
+        statusCode: status,
+        cause: cause,
+      );
+    }
     if (status >= 500) {
       return AppError(
         AppErrorKind.server,
@@ -235,7 +255,11 @@ class AppError implements Exception {
         return text;
       }
     }
-    if (data is String && data.trim().isNotEmpty && data.length < 500) {
+    if (data is String &&
+        data.trim().isNotEmpty &&
+        data.length < 500 &&
+        // A proxy's HTML error page is not a message.
+        !data.trimLeft().startsWith('<')) {
       return data.trim();
     }
     return null;

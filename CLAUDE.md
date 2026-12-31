@@ -15,7 +15,7 @@ covering standalone Docker environments only. It follows AGH Manager
   port 9100). Its Docker environment is a `docker:dind` sidecar. Never mount the
   host's `/var/run/docker.sock` into the test stack.
 - Passwords, JWTs and access tokens live only in `flutter_secure_storage`,
-  under the key `srv_<id>_secret`. Never log them: `RedactingLogInterceptor` and
+  under the key `srv_<id>_secret` (Cloudflare Access: `srv_<id>_cf_access`). Never log them: `RedactingLogInterceptor` and
   `redactUrl` exist for this.
 - Don't use the Portainer or Docker logos. The icon is
   `assets/icon/app_icon.svg`.
@@ -45,14 +45,32 @@ covering standalone Docker environments only. It follows AGH Manager
   through it again. Concurrent logins are merged in `PortainerSession.login`.
 - **Stack create and update return while still deploying** (status 3). The
   detail screen polls every 2 s while `deploying`.
-- **"Duplicate / edit" with the same name replaces in place.** The original is
-  renamed `<name>-old-<ts>`, the new container is created and started, and only
-  then is the old one removed. On failure it is renamed back and restarted.
+- **"Duplicate / edit" starts from the full inspect data.** `ContainerForm.toPlan`
+  replaces only the fields that differ from what the form showed at first, so
+  devices, health checks, extra networks and the like survive. Never build an
+  edited container from the form alone.
+- **"Duplicate / edit" with the same name replaces in place**
+  (`ContainerDeployer`). The original is renamed `<name>-old-<ts>`, the new
+  container is created and connected, the original is stopped, the new one is
+  started and has to stay up for a few seconds, and only then is the old one
+  removed. On failure the original gets its name back and is restarted. Compose
+  labels, aliases, static IP and MAC go along only when replacing.
 - **Image updates are detected by comparing digests** (`features/containers/image_updates.dart`),
   because Portainer CE's `image_status` endpoint is Business Edition only. The
   registry digest comes from Docker's `/distribution` endpoint and is cached
-  for 30 min per image reference. "Update" is recreate with `PullImage`.
+  for 30 min per image reference. "Update" (`ContainerUpdater`) pulls the image
+  as a stream first and then recreates without a pull, so neither the app's
+  timeout nor a proxy's (Cloudflare: about 100 s) cuts it off. If the answer to
+  the recreate doesn't come, the container list decides what happened.
   Portainer's own container is never updated from the app.
+- **The stack editor loads the stack itself** (`stackForEditingProvider`) and
+  looks again before saving, so it can't overwrite a newer version unasked.
+  Portainer stores the `prune` value of every update: always send the saved one.
+- **Cloudflare Access** (`core/access_token.dart`): an optional service token
+  per server, stored under `srv_<id>_cf_access`. `AccessInterceptor` adds its
+  headers to requests to the server's own origin only. With a token, redirects
+  are never followed, because dart:io would copy the headers to the new host.
+  An HTML answer to an API call is always an error.
 - **The data model is `PortainerStack`,** so it doesn't clash with Flutter's
   `Stack` widget.
 - **Actions on the Portainer container itself** (stop, kill, remove, recreate)

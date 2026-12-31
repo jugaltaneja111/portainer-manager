@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/providers.dart';
+import '../../core/access_token.dart';
 import '../../core/app_info.dart';
 import '../../core/errors.dart';
 import '../../core/http_client.dart';
@@ -25,14 +26,22 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   late final TextEditingController _username;
   late final TextEditingController _secret;
 
+  final TextEditingController _accessId = TextEditingController();
+  final TextEditingController _accessSecret = TextEditingController();
+
   AuthMode _mode = AuthMode.password;
   bool _allowBadCertificate = false;
   bool _obscureSecret = true;
+  bool _useAccess = false;
   bool _saving = false;
   bool _testing = false;
   String? _error;
   ConnectionCheckResult? _testResult;
   String? _storedSecret;
+  AccessServiceToken? _storedAccess;
+
+  /// Saving waits for this, or it could drop a token not read yet.
+  Future<void> _stored = Future.value();
 
   bool get _isNew => widget.profile == null;
 
@@ -50,13 +59,34 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     _secret = TextEditingController();
     _mode = profile?.authMode ?? AuthMode.password;
     _allowBadCertificate = profile?.allowBadCertificate ?? false;
-    if (profile != null) _loadSecret(profile.id);
+    if (profile != null) _stored = _loadSecret(profile.id);
   }
 
   Future<void> _loadSecret(String id) async {
-    final secret = await ref.read(profilesProvider.notifier).secretFor(id);
+    final notifier = ref.read(profilesProvider.notifier);
+    final secret = await notifier.secretFor(id);
+    final access = await notifier.accessFor(id);
     if (!mounted) return;
-    setState(() => _storedSecret = secret);
+    setState(() {
+      _storedSecret = secret;
+      _storedAccess = access;
+      if (access != null) {
+        _useAccess = true;
+        _accessId.text = access.clientId;
+      }
+    });
+  }
+
+  Future<bool> _loaded() async {
+    try {
+      await _stored;
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'The saved login could not be read: $error');
+      }
+      return false;
+    }
+    return mounted;
   }
 
   @override
@@ -65,6 +95,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     _baseUrl.dispose();
     _username.dispose();
     _secret.dispose();
+    _accessId.dispose();
+    _accessSecret.dispose();
     super.dispose();
   }
 
@@ -86,6 +118,38 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
       ? _secret.text
       : (_storedSecret ?? '');
 
+  /// The Cloudflare Access token as the form has it; null when it is off.
+  AccessServiceToken? get _access {
+    if (!_useAccess) return null;
+    final secret = AccessServiceToken.clean(_accessSecret.text);
+    return AccessServiceToken(
+      clientId: AccessServiceToken.clean(_accessId.text),
+      clientSecret:
+          secret.isEmpty ? (_storedAccess?.clientSecret ?? '') : secret,
+    );
+  }
+
+  String? _validateAccess() {
+    final access = _access;
+    if (access == null) return null;
+    if (!normalizeBaseUrl(_baseUrl.text).startsWith('https://')) {
+      return 'Cloudflare Access needs an https:// address, or the service '
+          'token would travel unencrypted.';
+    }
+    if (access.clientId.isEmpty) {
+      return 'Enter the client ID of the Cloudflare Access service token.';
+    }
+    if (access.clientSecret.isEmpty) {
+      return 'Enter the client secret of the Cloudflare Access service token.';
+    }
+    if (!AccessServiceToken.isUsable(access.clientId) ||
+        !AccessServiceToken.isUsable(access.clientSecret)) {
+      return 'The Cloudflare Access client ID and secret can\'t contain spaces '
+          'or line breaks. Copy them again.';
+    }
+    return null;
+  }
+
   String? _validate() {
     if (_name.text.trim().isEmpty) return 'Give this server a name.';
     if (normalizeBaseUrl(_baseUrl.text).isEmpty) {
@@ -99,10 +163,11 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
           ? 'Enter your Portainer password.'
           : 'Paste an access token (it starts with ptr_).';
     }
-    return null;
+    return _validateAccess();
   }
 
   Future<void> _test() async {
+    if (!await _loaded()) return;
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
@@ -116,7 +181,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     try {
       final result = await ref
           .read(profilesProvider.notifier)
-          .test(_buildProfile(), secret: _effectiveSecret);
+          .test(_buildProfile(), secret: _effectiveSecret, access: _access);
       if (!mounted) return;
       setState(() => _testResult = result);
       final existing = widget.profile;
@@ -135,6 +200,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   }
 
   Future<void> _save() async {
+    if (!await _loaded()) return;
     final validation = _validate();
     if (validation != null) {
       setState(() => _error = validation);
@@ -150,14 +216,14 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     final isFirstServer = ref.read(profilesProvider).isEmpty;
     try {
       if (_isNew) {
-        await notifier.add(profile, secret ?? '');
+        await notifier.add(profile, secret ?? '', access: _access);
         if (ref.read(settingsProvider).activeProfileId == null) {
           await ref
               .read(settingsProvider.notifier)
               .setActiveProfile(profile.id);
         }
       } else {
-        await notifier.update(profile, secret: secret);
+        await notifier.update(profile, secret: secret, access: _access);
         // New credentials or address: reconnect.
         ref.invalidate(activeConnectionProvider);
       }
@@ -276,6 +342,37 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
               ),
             ],
           ),
+          SectionCard(
+            title: 'Cloudflare Access',
+            children: [
+              LabeledSwitch(
+                title: 'Use a service token',
+                subtitle: 'Only for an address behind a Cloudflare Access '
+                    'login.',
+                value: _useAccess,
+                onChanged: (value) => setState(() {
+                  _useAccess = value;
+                  _testResult = null;
+                }),
+              ),
+              if (_useAccess) ...[
+                LabeledTextField(
+                  label: 'Client ID',
+                  controller: _accessId,
+                  helperText: 'Ends in .access',
+                ),
+                LabeledTextField(
+                  label: _storedAccess == null
+                      ? 'Client secret'
+                      : 'New client secret (optional)',
+                  controller: _accessSecret,
+                  obscureText: true,
+                  helperText: 'The application in Cloudflare also needs a '
+                      'policy with the action Service Auth for this token.',
+                ),
+              ],
+            ],
+          ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -335,8 +432,9 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             child: Text(
-              'The password or token is kept in the iOS keychain or Android '
-              'encrypted storage and never written to logs.',
+              'The password or token, and the Cloudflare Access service token, '
+              'are kept in the iOS keychain or Android encrypted storage and '
+              'never written to logs.',
               style: theme.textTheme.bodySmall,
             ),
           ),

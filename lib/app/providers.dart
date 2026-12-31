@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
+import '../core/access_token.dart';
 import '../core/errors.dart';
 import '../core/http_client.dart';
 import '../core/secure_store.dart';
@@ -48,15 +49,27 @@ class ProfilesController extends StateNotifier<List<ServerProfile>> {
     await _repository.saveAll(profiles);
   }
 
-  Future<void> add(ServerProfile profile, String secret) async {
+  Future<void> add(
+    ServerProfile profile,
+    String secret, {
+    AccessServiceToken? access,
+  }) async {
     await _repository.saveSecret(profile.id, secret);
+    if (access != null) await _repository.saveAccess(profile.id, access);
     await _persist([...state, profile]);
   }
 
-  Future<void> update(ServerProfile profile, {String? secret}) async {
+  /// [secret] null keeps the stored one. [access] is stored as given, so null
+  /// removes the Cloudflare Access token.
+  Future<void> update(
+    ServerProfile profile, {
+    String? secret,
+    required AccessServiceToken? access,
+  }) async {
     if (secret != null) {
       await _repository.saveSecret(profile.id, secret);
     }
+    await _repository.saveAccess(profile.id, access);
     await _persist(
       state
           .map((item) => item.id == profile.id ? profile : item)
@@ -66,6 +79,7 @@ class ProfilesController extends StateNotifier<List<ServerProfile>> {
 
   Future<void> remove(String id) async {
     await _repository.deleteSecret(id);
+    await _repository.saveAccess(id, null);
     await _persist(
       state.where((item) => item.id != id).toList(growable: false),
     );
@@ -86,11 +100,14 @@ class ProfilesController extends StateNotifier<List<ServerProfile>> {
 
   Future<String?> secretFor(String id) => _repository.secretFor(id);
 
+  Future<AccessServiceToken?> accessFor(String id) => _repository.accessFor(id);
+
   Future<ConnectionCheckResult> test(
     ServerProfile profile, {
     required String secret,
+    AccessServiceToken? access,
   }) {
-    return _repository.testConnection(profile, secret: secret);
+    return _repository.testConnection(profile, secret: secret, access: access);
   }
 }
 
@@ -132,7 +149,11 @@ final activeConnectionProvider = FutureProvider<ActiveConnection?>((ref) async {
   final repository = ref.watch(profileRepositoryProvider);
   final secret = await repository.secretFor(profile.id);
   if (secret == null) return null;
-  final session = repository.sessionFor(profile, secret);
+  final session = repository.sessionFor(
+    profile,
+    secret,
+    access: await repository.accessFor(profile.id),
+  );
   final dio = createDio(session);
   ref.onDispose(() {
     dio.close(force: true);

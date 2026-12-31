@@ -6,10 +6,15 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
+import 'access_token.dart';
 import 'errors.dart';
 
 const Duration kConnectTimeout = Duration(seconds: 8);
 const Duration kReceiveTimeout = Duration(seconds: 60);
+
+/// For calls that Portainer answers only once the work is done: recreate,
+/// stop, and deploying a stack. A dropped connection must still end somewhere.
+const Duration kLongOperationTimeout = Duration(minutes: 10);
 const String kApiPrefix = '/api';
 const String kUserAgent = 'PortainerManager';
 
@@ -77,18 +82,23 @@ class PortainerSession {
     required this.username,
     required String secret,
     required this.allowBadCertificate,
+    this.access,
     Dio? loginDio,
   })  : _secret = secret,
         _loginDio = loginDio ??
             createBareDio(
               baseUrl: baseUrl,
               allowBadCertificate: allowBadCertificate,
+              access: access,
             );
 
   final String baseUrl;
   final AuthMode mode;
   final String username;
   final bool allowBadCertificate;
+
+  /// Gets the app through a Cloudflare Access login in front of the server.
+  final AccessServiceToken? access;
   final String _secret;
   final Dio _loginDio;
 
@@ -102,6 +112,13 @@ class PortainerSession {
     final jwt = _jwt ?? await login();
     return {'Authorization': 'Bearer $jwt'};
   }
+
+  /// Everything a WebSocket upgrade needs. HTTP requests get the Access
+  /// headers from [AccessInterceptor] instead.
+  Future<Map<String, String>> socketHeaders() async => {
+        ...await authHeaders(),
+        ...?access?.headers,
+      };
 
   /// Logs in once; concurrent callers share the same attempt.
   Future<String> login() {
@@ -199,6 +216,140 @@ class PortainerAuthInterceptor extends Interceptor {
   }
 }
 
+bool _isAccessLoginPage(Uri uri) =>
+    uri.host == 'cloudflareaccess.com' ||
+    uri.host.endsWith('.cloudflareaccess.com') ||
+    uri.path.startsWith('/cdn-cgi/access/');
+
+String accessLoginMessage({required bool tokenSent}) => tokenSent
+    ? 'Cloudflare Access did not accept this server\'s service token. Check '
+        'the client ID and secret, that the token has not expired, and that '
+        'the application has a policy with the action "Service Auth" for it.'
+    : 'This address is behind a Cloudflare Access login. Edit this server and '
+        'add a service token under "Cloudflare Access".';
+
+/// Recognises an answer that came from something in front of Portainer
+/// (Cloudflare Access, or a page of another site) and explains it. Null when
+/// the answer is Portainer's own.
+AppError? frontDoorError(Response<dynamic> response,
+    {required bool tokenSent}) {
+  final status = response.statusCode ?? 0;
+  final requested = response.requestOptions.uri;
+  final location = response.headers.value('location');
+  final target = location == null ? null : Uri.tryParse(location);
+  final redirect =
+      status >= 300 && status < 400 && status != 304 && target != null
+          ? requested.resolveUri(target)
+          : null;
+
+  AppError access(String message) =>
+      AppError(AppErrorKind.accessLogin, message, statusCode: status);
+
+  if (_isAccessLoginPage(redirect ?? response.realUri)) {
+    return access(accessLoginMessage(tokenSent: tokenSent));
+  }
+  if (redirect != null && tokenSent) {
+    // Not followed: the token must not reach another address.
+    return access(
+      'The server redirected to ${redirect.origin}. The app does not follow '
+      'redirects with a service token; enter the final address instead.',
+    );
+  }
+
+  final contentType = response.headers.value('content-type') ?? '';
+  final html = contentType.contains('text/html');
+  final refused = status == 401 || status == 403;
+  final viaCloudflare = response.headers.value('cf-ray') != null ||
+      (response.headers.value('server') ?? '').contains('cloudflare');
+  if (refused && viaCloudflare) {
+    if (response.headers.value('cf-mitigated') != null) {
+      return access(
+        'Cloudflare\'s bot protection stopped the app (HTTP $status). Add a '
+        'rule in Cloudflare that skips it for this address.',
+      );
+    }
+    // Portainer refuses with {"message": ...}.
+    final data = response.data;
+    if (html || (data is Map && data['message'] is! String)) {
+      return access(
+        'Cloudflare refused the request (HTTP $status). '
+        '${accessLoginMessage(tokenSent: tokenSent)}',
+      );
+    }
+  }
+  if (html && status >= 200 && status < 300) {
+    return access(
+      'This address answered with a web page instead of Portainer\'s data. '
+      'Check the address, and whether a login page sits in front of it.',
+    );
+  }
+  return null;
+}
+
+/// Sends the Cloudflare Access service token with every request to the
+/// server's own address, and nowhere else, and turns a login page that comes
+/// back in place of Portainer's answer into a clear error.
+class AccessInterceptor extends Interceptor {
+  AccessInterceptor(String baseUrl, this.access) : _base = Uri.parse(baseUrl);
+
+  final Uri _base;
+  final AccessServiceToken? access;
+
+  bool _isOwnAddress(Uri uri) =>
+      uri.scheme == _base.scheme &&
+      uri.host == _base.host &&
+      uri.port == _base.port;
+
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    final token = access;
+    if (token != null && _isOwnAddress(options.uri)) {
+      options.headers.addAll(token.headers);
+    }
+    handler.next(options);
+  }
+
+  @override
+  void onResponse(
+      Response<dynamic> response, ResponseInterceptorHandler handler) {
+    final error = frontDoorError(response, tokenSent: access != null);
+    if (error == null) {
+      handler.next(response);
+      return;
+    }
+    _discard(response);
+    handler.reject(
+      DioException(requestOptions: response.requestOptions, error: error),
+      true,
+    );
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final response = err.response;
+    final error = response == null
+        ? null
+        : frontDoorError(response, tokenSent: access != null);
+    if (error == null) {
+      handler.next(err);
+      return;
+    }
+    _discard(response!);
+    // Without the response: logging in to Portainer again can't help here.
+    handler.next(
+      DioException(requestOptions: err.requestOptions, error: error),
+    );
+  }
+
+  /// Frees the connection of a streamed answer nobody will read.
+  static void _discard(Response<dynamic> response) {
+    final data = response.data;
+    if (data is ResponseBody) {
+      unawaited(data.stream.listen(null, onError: (_) {}).cancel());
+    }
+  }
+}
+
 class RedactingLogInterceptor extends Interceptor {
   RedactingLogInterceptor({this.enabled = kDebugMode});
 
@@ -255,6 +406,7 @@ HttpClient createHttpClient({
 Dio createBareDio({
   required String baseUrl,
   bool allowBadCertificate = false,
+  AccessServiceToken? access,
   Duration connectTimeout = kConnectTimeout,
   Duration receiveTimeout = kReceiveTimeout,
 }) {
@@ -265,12 +417,15 @@ Dio createBareDio({
       receiveTimeout: receiveTimeout,
       sendTimeout: connectTimeout,
       responseType: ResponseType.json,
+      // dart:io copies unknown headers to whatever host a redirect names.
+      followRedirects: access == null,
       headers: const {
         Headers.acceptHeader: 'application/json',
         'User-Agent': kUserAgent,
       },
     ),
   );
+  dio.interceptors.add(AccessInterceptor(baseUrl, access));
   dio.interceptors.add(RedactingLogInterceptor());
   dio.httpClientAdapter = IOHttpClientAdapter(
     createHttpClient: () => createHttpClient(
@@ -290,10 +445,14 @@ Dio createDio(
   final dio = createBareDio(
     baseUrl: session.baseUrl,
     allowBadCertificate: session.allowBadCertificate,
+    access: session.access,
     connectTimeout: connectTimeout,
     receiveTimeout: receiveTimeout,
   );
   if (adapter != null) dio.httpClientAdapter = adapter;
-  dio.interceptors.insert(0, PortainerAuthInterceptor(session, dio));
+  // After AccessInterceptor, so that a refusal by Cloudflare is not mistaken
+  // for an expired Portainer session.
+  final front = dio.interceptors.indexWhere((i) => i is AccessInterceptor);
+  dio.interceptors.insert(front + 1, PortainerAuthInterceptor(session, dio));
   return dio;
 }

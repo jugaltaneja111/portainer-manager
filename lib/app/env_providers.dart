@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/api/portainer_api.dart';
 import '../data/models/models.dart';
 import 'providers.dart';
 
@@ -61,6 +62,31 @@ final stackFileProvider =
     FutureProvider.autoDispose.family<String, int>((ref, id) async {
   final env = await requireEnvironment(ref);
   return env.api.stackFile(id);
+});
+
+/// A stack and its compose file as the server has them at one moment.
+class StackSnapshot {
+  const StackSnapshot(this.stack, this.composeFile);
+
+  final PortainerStack stack;
+
+  /// Empty for a Git stack: its file comes from the repository.
+  final String composeFile;
+}
+
+Future<StackSnapshot> fetchStackSnapshot(PortainerApi api, int id) async {
+  final stack = await api.stack(id);
+  return StackSnapshot(stack, stack.isGit ? '' : await api.stackFile(id));
+}
+
+/// What the stack editor starts from. Only the editor watches it, so it is
+/// fetched anew each time the editor opens, however long the stack page has
+/// been showing an older copy. Left out of [refreshEnvironmentData]: the text
+/// being edited must not change underneath.
+final stackForEditingProvider =
+    FutureProvider.autoDispose.family<StackSnapshot, int>((ref, id) async {
+  final env = await requireEnvironment(ref);
+  return fetchStackSnapshot(env.api, id);
 });
 
 /// Compose projects that have containers here but no Portainer stack:

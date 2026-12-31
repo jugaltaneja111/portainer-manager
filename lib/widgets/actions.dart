@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,11 +7,13 @@ import 'app_dialogs.dart';
 
 /// Runs a change against the server with a blocking progress dialog, shows
 /// the outcome and refreshes the environment's data. Returns true on success.
+/// [status] replaces the [progress] text while the action runs.
 Future<bool> runAction(
   BuildContext context,
   WidgetRef ref,
   Future<void> Function() action, {
   String? progress,
+  ValueListenable<String?>? status,
   String? success,
   bool refresh = true,
 }) async {
@@ -33,7 +36,14 @@ Future<bool> runAction(
                 child: CircularProgressIndicator(strokeWidth: 3),
               ),
               const SizedBox(width: 16),
-              Expanded(child: Text(progress)),
+              Expanded(
+                child: status == null
+                    ? Text(progress)
+                    : ValueListenableBuilder<String?>(
+                        valueListenable: status,
+                        builder: (context, text, _) => Text(text ?? progress),
+                      ),
+              ),
             ],
           ),
         ),

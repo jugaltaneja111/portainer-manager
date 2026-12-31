@@ -138,7 +138,7 @@ class _ConsoleScreenState extends ConsumerState<ConsoleScreen> {
             id: options.attach ? details.id : _execId!,
             attach: options.attach,
           ),
-          headers: await connection.session.authHeaders(),
+          headers: await connection.session.socketHeaders(),
           allowBadCertificate: connection.profile.allowBadCertificate,
         );
       }

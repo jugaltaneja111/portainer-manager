@@ -13,9 +13,9 @@ and NPM Manager (`../npm-manager`).
 
 | Area | Features |
 |---|---|
-| Servers | Several profiles, password or `ptr_…` access token, trust Portainer's self-signed certificate, environment switcher |
+| Servers | Several profiles, password or `ptr_…` access token, trust Portainer's self-signed certificate, Cloudflare Access service token, environment switcher |
 | Dashboard | Live counts, host info, disk usage, Portainer version and update notice, health banner |
-| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; image update check against the registry with an Update button (single, bulk, or per stack); recreate with image pull; duplicate/edit (replace in place with rollback); create from scratch or a template |
+| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; image update check against the registry with an Update button (single, bulk, or per stack); recreate with image pull; duplicate/edit (keeps settings the form doesn't show; replace in place with rollback); create from scratch or a template |
 | Logs | Follow, tail size, timestamps, stderr in red, filter, share as a file |
 | Stats | Live CPU, memory, network and block I/O charts |
 | Console | `docker exec` or attach over WebSocket, xterm terminal, extra key bar (Esc, Tab, Ctrl, arrows) |
@@ -94,6 +94,19 @@ point integration tests, seeding or experiments at that one.
 From an Android emulator the test server is `http://10.0.2.2:9100`. From a
 phone it is `http://<this-machine's-LAN-IP>:9100`.
 
+## Behind Cloudflare Access
+
+The app can't show the Access login page, so it uses a service token instead.
+
+1. In Cloudflare, create a token under Zero Trust → Access controls → Service
+   credentials → Service Tokens. The secret is shown only once.
+2. In the Access application for your Portainer address, add a policy with the
+   action **Service Auth** that includes this token.
+3. In the app, edit the server, switch on **Use a service token** and enter the
+   client ID and client secret. The address has to start with `https://`.
+
+The Portainer login stays separate and is still needed.
+
 ## Building and installing
 
 `android/` and `ios/` are committed. They were created with `flutter create`
@@ -113,7 +126,7 @@ set. The icon is original: it is not the Portainer or Docker logo.
 
 | Workflow | Trigger | Output |
 |---|---|---|
-| `ci.yml` | push to `main`, PRs, manual | format check, analyze, test |
+| `ci.yml` | push to `main`, PRs, manual | format check, analyze, test; manual runs also test against a disposable Portainer |
 | `android.yml` | push to `main`, `v*` tags, manual | `app-release.apk` |
 | `ios-unsigned.yml` | `v*` tags, manual | `PortainerManager-<version>-unsigned.ipa` |
 | `release.yml` | `v*` tags | GitHub Release with the APK and the unsigned IPA |

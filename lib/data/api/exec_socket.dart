@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../core/access_token.dart';
 import '../../core/errors.dart';
 import '../../core/http_client.dart';
 
@@ -55,24 +56,38 @@ class ExecSocket {
     );
   }
 
+  /// [headers] come from [PortainerSession.socketHeaders]. When they hold a
+  /// Cloudflare Access token, redirects are not followed: dart:io would copy
+  /// the token to whatever host the redirect names.
   static Future<ExecSocket> connect(
     Uri uri, {
     required Map<String, String> headers,
     required bool allowBadCertificate,
     Duration timeout = kConnectTimeout,
   }) async {
+    final hasAccessToken = headers.containsKey(AccessServiceToken.secretHeader);
+    final client = createHttpClient(
+      allowBadCertificate: allowBadCertificate,
+      connectTimeout: timeout,
+    );
     try {
       final socket = await WebSocket.connect(
         uri.toString(),
         headers: headers,
-        customClient: createHttpClient(
-          allowBadCertificate: allowBadCertificate,
-          connectTimeout: timeout,
-        ),
+        customClient: hasAccessToken ? _NoRedirectClient(client) : client,
       ).timeout(timeout);
       socket.pingInterval = const Duration(seconds: 20);
       return ExecSocket._(socket);
     } on WebSocketException catch (error) {
+      final status = error.httpStatusCode ?? 0;
+      if (hasAccessToken && status >= 300 && status < 400) {
+        throw AppError(
+          AppErrorKind.accessLogin,
+          accessLoginMessage(tokenSent: true),
+          statusCode: status,
+          cause: error,
+        );
+      }
       // A rejected upgrade (expired session, wrong id) ends up here.
       throw AppError(
         AppErrorKind.auth,
@@ -98,6 +113,21 @@ class ExecSocket {
     await _socket.close();
     if (!_output.isClosed) await _output.close();
   }
+}
+
+/// Opens requests that don't follow redirects. `WebSocket.connect` offers no
+/// such option; [openUrl] is all it uses of its client.
+class _NoRedirectClient implements HttpClient {
+  _NoRedirectClient(this._inner);
+
+  final HttpClient _inner;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async =>
+      (await _inner.openUrl(method, url))..followRedirects = false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _ChunkSink implements Sink<String> {

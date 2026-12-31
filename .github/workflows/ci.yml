@@ -34,3 +34,36 @@ jobs:
 
       - name: Test
         run: flutter test
+
+  # Real Portainer and Docker, both disposable. Manual runs only.
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.0
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Start the test Portainer
+        run: |
+          docker compose up -d
+          timeout 300 docker wait ptr-test-init
+          docker logs ptr-test-init
+          test "$(docker inspect -f '{{.State.ExitCode}}' ptr-test-init)" = 0
+
+      - name: Integration tests
+        env:
+          PTR_TEST_URL: http://localhost:9100
+        run: flutter test test/integration
+
+      - name: Portainer log
+        if: failure()
+        run: docker logs --tail 100 ptr-test

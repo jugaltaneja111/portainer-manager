@@ -13,6 +13,7 @@ import '../../data/models/models.dart';
 import '../../widgets/actions.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/state_chip.dart';
+import 'container_updater.dart';
 
 /// How long a registry answer is trusted before it is asked again.
 const Duration kImageUpdateTtl = Duration(minutes: 30);
@@ -297,13 +298,19 @@ Future<String?> updateContainerImage(
   final env = await requireEnvironmentFor(ref);
   if (!context.mounted) return null;
   String? newId;
+  final status = ValueNotifier<String?>(null);
   await runAction(
     context,
     ref,
     () async {
-      newId = (await env.docker.recreateContainer(id, pullImage: true)).id;
+      newId = await ContainerUpdater(env.docker).recreate(
+        id,
+        pullImage: true,
+        onStatus: (text) => status.value = text,
+      );
     },
     progress: 'Pulling $image and recreating $name…',
+    status: status,
     success: '$name updated.',
   );
   return newId;
@@ -336,21 +343,42 @@ Future<void> updateContainerImages(
   final env = await requireEnvironmentFor(ref);
   if (!context.mounted) return;
   final failures = <String>[];
+  final unfinished = <String>[];
+  final status = ValueNotifier<String?>(null);
+  final updater = ContainerUpdater(env.docker);
   await runAction(
     context,
     ref,
     () async {
-      for (final container in targets) {
+      for (final (index, container) in targets.indexed) {
         try {
-          await env.docker.recreateContainer(container.id, pullImage: true);
+          await updater.recreate(
+            container.id,
+            pullImage: true,
+            onStatus: (text) =>
+                status.value = '${index + 1} of ${targets.length}: $text',
+          );
+        } on AppError catch (error) {
+          (error.kind == AppErrorKind.timeout ? unfinished : failures)
+              .add(container.name);
         } catch (_) {
           failures.add(container.name);
         }
       }
-      if (failures.isNotEmpty) {
-        throw Exception('Update failed for ${failures.join(', ')}.');
+      if (failures.isNotEmpty || unfinished.isNotEmpty) {
+        throw AppError(
+          AppErrorKind.unknown,
+          [
+            if (failures.isNotEmpty)
+              'Update failed for ${failures.join(', ')}.',
+            if (unfinished.isNotEmpty)
+              'No answer in time for ${unfinished.join(', ')}; Portainer may '
+                  'still be working on it.',
+          ].join(' '),
+        );
       }
     },
+    status: status,
     progress: 'Updating ${targets.length} '
         '${targets.length == 1 ? 'container' : 'containers'}…',
     success: targets.length == 1

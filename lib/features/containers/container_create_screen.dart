@@ -9,6 +9,7 @@ import '../../core/errors.dart';
 import '../../data/models/models.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/form_fields.dart';
+import 'container_deployer.dart';
 import 'container_form.dart';
 
 /// Creates a container from scratch, from an app template, or as an edited
@@ -69,7 +70,7 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
     _memory = TextEditingController(
         text: _form.memoryMb > 0 ? '${_form.memoryMb}' : '');
     _cpus = TextEditingController(
-        text: _form.cpus > 0 ? _form.cpus.toStringAsFixed(2) : '');
+        text: _form.cpus > 0 ? _plainNumber(_form.cpus) : '');
   }
 
   @override
@@ -119,20 +120,33 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
 
   Future<void> _submit() async {
     _collect();
-    final validation = _form.validate();
+    final source = widget.source;
+    final validation = _form.validate(
+      original: source == null ? null : ContainerForm.fromDetails(source),
+    );
     if (validation != null) {
       setState(() => _error = validation);
       return;
     }
-    final source = widget.source;
     final replacing = source != null && _form.name == source.name;
     if (replacing) {
+      if (source.isPortainer) {
+        setState(
+            () => _error = 'Portainer can\'t replace itself: it would stop '
+                'halfway. Change it from the host instead.');
+        return;
+      }
       final ok = await confirmAction(
         context,
         title: 'Replace "${source.name}"?',
-        message: 'The existing container is renamed, the new one is created '
-            'with this name and started, and then the old one is removed. '
-            'If anything fails, the old container is restored.',
+        message: 'The new container is created with this name and started, and '
+            'then the old one is removed. If anything fails, the old '
+            'container is restored.'
+            '${ContainerDeployer.mayCarryConnection(source) ? '\n\nThis '
+                'looks like a proxy, tunnel or VPN. If the app reaches '
+                'Portainer through it, the connection drops halfway and '
+                'nothing brings it back: change it from your home network or '
+                'the host.' : ''}',
         confirmLabel: 'Replace',
         destructive: true,
       );
@@ -149,8 +163,11 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
       if (_form.pullImage) {
         setState(() => _status = 'Pulling ${_form.image}…');
         final cancel = CancelToken();
-        await for (final progress
-            in docker.pullImage(_form.image, cancelToken: cancel)) {
+        await for (final progress in docker.pullImage(
+          _form.image,
+          cancelToken: cancel,
+          registryId: await docker.registryIdFor(_form.image),
+        )) {
           if (!mounted) {
             cancel.cancel();
             return;
@@ -162,47 +179,17 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
         }
       }
 
-      String? parkedName;
-      if (replacing) {
-        parkedName =
-            '${source.name}-old-${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
-        setState(() => _status = 'Moving the old container aside…');
-        if (source.running) await docker.stopContainer(source.id);
-        await docker.renameContainer(source.id, parkedName);
-      }
-
-      String? newId;
-      try {
-        setState(() => _status = 'Creating…');
-        newId = await docker.createContainer(
-          _form.toCreateBody(),
-          name: _form.name.isEmpty ? null : _form.name,
-        );
-        if (_form.startAfterCreate) {
-          setState(() => _status = 'Starting…');
-          await docker.startContainer(newId);
-        }
-      } catch (error) {
-        if (replacing) {
-          // Put the original back the way it was.
-          try {
-            if (newId != null) {
-              await docker.removeContainer(newId, force: true);
-            }
-            await docker.renameContainer(source.id, source.name);
-            if (source.running) await docker.startContainer(source.id);
-          } catch (_) {}
-        }
-        rethrow;
-      }
-      if (replacing) {
-        setState(() => _status = 'Removing the old container…');
-        await docker.removeContainer(source.id, force: true);
-      }
+      final deployed = await ContainerDeployer(docker).deploy(
+        _form,
+        source: source,
+        onStatus: (text) {
+          if (mounted) setState(() => _status = text);
+        },
+      );
       refreshEnvironmentData(ref);
       if (!mounted) return;
-      showMessage(context, 'Container created.');
-      context.pushReplacement('/containers/$newId');
+      showMessage(context, deployed.note ?? 'Container created.');
+      context.pushReplacement('/containers/${deployed.id}');
     } catch (error) {
       refreshEnvironmentData(ref);
       if (!mounted) return;
@@ -224,6 +211,13 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
       ...networks.map((n) => n.name),
       _form.network,
     }.toList();
+    final source = widget.source;
+    final kept = source == null
+        ? const <String>[]
+        : ContainerForm.keptSettings(
+            source,
+            replacing: _name.text.trim() == source.name,
+          );
 
     return Scaffold(
       appBar: AppBar(
@@ -267,6 +261,8 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
                 LabeledTextField(
                   label: 'Name',
                   controller: _name,
+                  // A new name makes a copy, which keeps less.
+                  onChanged: (_) => setState(() {}),
                   helperText: _duplicating
                       ? 'Keep the same name to replace the original.'
                       : 'Optional; Docker picks one when empty.',
@@ -276,6 +272,14 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
                   controller: _image,
                   helperText: 'e.g. nginx:alpine or ghcr.io/owner/app:1.2',
                 ),
+                if (kept.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      'Also kept from the original: ${kept.join(', ')}.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
                 LabeledSwitch(
                   title: 'Always pull the image',
                   subtitle: 'Fetch the newest version before creating.',
@@ -365,12 +369,17 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
                 LabeledTextField(
                   label: 'Command',
                   controller: _command,
+                  // One line would drop the line breaks of a script.
+                  maxLines: 6,
+                  minLines: 1,
                   monospace: true,
                   helperText: 'Overrides the image CMD. Quotes group words.',
                 ),
                 LabeledTextField(
                   label: 'Entrypoint',
                   controller: _entrypoint,
+                  maxLines: 6,
+                  minLines: 1,
                   monospace: true,
                 ),
                 LabeledTextField(
@@ -462,6 +471,10 @@ class _ContainerCreateScreenState extends ConsumerState<ContainerCreateScreen> {
 
 String mapErrorMessage(Object error) =>
     error is AppError ? error.message : error.toString();
+
+/// 0.125 → "0.125", 2.0 → "2". Rounding here would count as an edit.
+String _plainNumber(double value) =>
+    value.toString().replaceFirst(RegExp(r'\.0$'), '');
 
 String _stripHtml(String html) =>
     html.replaceAll(RegExp(r'<[^>]+>'), '').replaceAll('&nbsp;', ' ').trim();

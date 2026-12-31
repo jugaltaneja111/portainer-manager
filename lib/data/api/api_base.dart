@@ -106,6 +106,7 @@ class ApiBase {
     Map<String, dynamic>? query,
     Map<String, dynamic>? headers,
     ResponseType? responseType,
+    Duration? receiveTimeout,
   }) {
     return run(
       () => dio.post(
@@ -115,6 +116,7 @@ class ApiBase {
         options: Options(
           headers: headers,
           responseType: responseType,
+          receiveTimeout: receiveTimeout,
           validateStatus: _acceptNotModified,
         ),
       ),
@@ -125,8 +127,14 @@ class ApiBase {
     String path, {
     Object? data,
     Map<String, dynamic>? query,
+    Duration? receiveTimeout,
   }) async {
-    final response = await post(path, data: data, query: query);
+    final response = await post(
+      path,
+      data: data,
+      query: query,
+      receiveTimeout: receiveTimeout,
+    );
     return asMap(response.data);
   }
 
@@ -148,16 +156,30 @@ class ApiBase {
     String path, {
     Object? data,
     Map<String, dynamic>? query,
+    Duration? receiveTimeout,
   }) {
-    return run(() => dio.put(path, data: data, queryParameters: query));
+    return run(
+      () => dio.put(
+        path,
+        data: data,
+        queryParameters: query,
+        options: Options(receiveTimeout: receiveTimeout),
+      ),
+    );
   }
 
   Future<Map<String, dynamic>> putJson(
     String path, {
     Object? data,
     Map<String, dynamic>? query,
+    Duration? receiveTimeout,
   }) async {
-    final response = await put(path, data: data, query: query);
+    final response = await put(
+      path,
+      data: data,
+      query: query,
+      receiveTimeout: receiveTimeout,
+    );
     return asMap(response.data);
   }
 
@@ -165,9 +187,15 @@ class ApiBase {
     String path, {
     Map<String, dynamic>? query,
     Object? data,
+    Duration? receiveTimeout,
   }) {
     return run(
-      () => dio.delete(path, queryParameters: query, data: data),
+      () => dio.delete(
+        path,
+        queryParameters: query,
+        data: data,
+        options: Options(receiveTimeout: receiveTimeout),
+      ),
     );
   }
 
@@ -180,6 +208,9 @@ class ApiBase {
     Object? data,
     Map<String, dynamic>? headers,
     CancelToken? cancelToken,
+    // Zero disables the receive timeout: most of these bodies never finish.
+    // Otherwise it is the longest silence allowed between two chunks.
+    Duration receiveTimeout = Duration.zero,
   }) async {
     final response = await run(
       () => dio.request<ResponseBody>(
@@ -191,8 +222,7 @@ class ApiBase {
           method: method,
           headers: headers,
           responseType: ResponseType.stream,
-          // Zero disables the receive timeout: these bodies never finish.
-          receiveTimeout: Duration.zero,
+          receiveTimeout: receiveTimeout,
         ),
       ),
     );

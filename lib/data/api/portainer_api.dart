@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../core/http_client.dart';
 import '../models/models.dart';
 import 'api_base.dart';
 import 'docker_api.dart';
@@ -109,6 +110,7 @@ class PortainerApi extends ApiBase {
   }) async =>
       PortainerStack.fromJson(await postJson(
         '/api/stacks/create/standalone/string',
+        receiveTimeout: kLongOperationTimeout,
         query: {'endpointId': environmentId},
         data: {
           'name': name,
@@ -131,6 +133,7 @@ class PortainerApi extends ApiBase {
   }) async =>
       PortainerStack.fromJson(await postJson(
         '/api/stacks/create/standalone/repository',
+        receiveTimeout: kLongOperationTimeout,
         query: {'endpointId': environmentId},
         data: {
           'name': name,
@@ -163,6 +166,7 @@ class PortainerApi extends ApiBase {
       PortainerStack.fromJson(await putJson(
         '/api/stacks/$id',
         query: {'endpointId': environmentId},
+        receiveTimeout: kLongOperationTimeout,
         data: {
           'stackFileContent': composeFile,
           'env': env.map((item) => item.toJson()).toList(),
@@ -183,6 +187,7 @@ class PortainerApi extends ApiBase {
   }) async =>
       PortainerStack.fromJson(await putJson(
         '/api/stacks/$id/git/redeploy',
+        receiveTimeout: kLongOperationTimeout,
         query: {'endpointId': environmentId},
         data: {
           'repositoryReferenceName': reference,
@@ -195,14 +200,23 @@ class PortainerApi extends ApiBase {
         },
       ));
 
-  Future<void> startStack(int id, {required int environmentId}) =>
-      post('/api/stacks/$id/start', query: {'endpointId': environmentId});
+  Future<void> startStack(int id, {required int environmentId}) => post(
+        '/api/stacks/$id/start',
+        query: {'endpointId': environmentId},
+        receiveTimeout: kLongOperationTimeout,
+      );
 
-  Future<void> stopStack(int id, {required int environmentId}) =>
-      post('/api/stacks/$id/stop', query: {'endpointId': environmentId});
+  Future<void> stopStack(int id, {required int environmentId}) => post(
+        '/api/stacks/$id/stop',
+        query: {'endpointId': environmentId},
+        receiveTimeout: kLongOperationTimeout,
+      );
 
-  Future<void> deleteStack(int id, {required int environmentId}) =>
-      delete('/api/stacks/$id', query: {'endpointId': environmentId});
+  Future<void> deleteStack(int id, {required int environmentId}) => delete(
+        '/api/stacks/$id',
+        query: {'endpointId': environmentId},
+        receiveTimeout: kLongOperationTimeout,
+      );
 
   /// Triggers a stack's redeploy webhook. The webhook URL needs no auth.
   Future<void> triggerStackWebhook(String webhookId) =>

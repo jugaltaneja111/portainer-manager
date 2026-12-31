@@ -90,7 +90,7 @@ class ErrorStateView extends ConsumerWidget {
             const SizedBox(height: 8),
             Text(message,
                 style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
-            if (appError?.isAuthFailure ?? false) ...[
+            if (appError?.needsServerSettings ?? false) ...[
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: () => GoRouter.of(context).push('/profiles'),

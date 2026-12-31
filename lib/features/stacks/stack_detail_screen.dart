@@ -96,13 +96,18 @@ Future<void> _stackAction(
       await runAction(
         context,
         ref,
-        () => api.redeployGitStack(
-          stack.id,
-          environmentId: stack.endpointId,
-          reference: stack.gitConfig!.referenceName,
-          env: stack.env,
-          pullImage: pull,
-        ),
+        () async {
+          // The page may be older than the stack's settings.
+          final latest = await api.stack(stack.id);
+          await api.redeployGitStack(
+            latest.id,
+            environmentId: latest.endpointId,
+            reference: (latest.gitConfig ?? stack.gitConfig!).referenceName,
+            env: latest.env,
+            pullImage: pull,
+            prune: latest.prune,
+          );
+        },
         progress: 'Pulling the repository and redeploying…',
         success: '${stack.name} redeployed.',
       );
@@ -113,13 +118,14 @@ Future<void> _stackAction(
         context,
         ref,
         () async {
-          final file = await api.stackFile(stack.id);
+          final latest = await fetchStackSnapshot(api, stack.id);
           await api.updateStack(
             stack.id,
-            environmentId: stack.endpointId,
-            composeFile: file,
-            env: stack.env,
+            environmentId: latest.stack.endpointId,
+            composeFile: latest.composeFile,
+            env: latest.stack.env,
             pullImage: pull,
+            prune: latest.stack.prune,
           );
         },
         progress: pull ? 'Pulling images and redeploying…' : 'Redeploying…',

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/access_token.dart';
 import '../../core/http_client.dart';
 import '../../core/secure_store.dart';
 import '../api/portainer_api.dart';
@@ -49,22 +50,40 @@ class ProfileRepository {
 
   Future<void> deleteSecret(String id) => _secureStore.delete(secretKey(id));
 
-  PortainerSession sessionFor(ServerProfile profile, String secret) =>
+  /// The server's Cloudflare Access service token, as one value.
+  static String accessKey(String id) => 'srv_${id}_cf_access';
+
+  Future<AccessServiceToken?> accessFor(String id) async =>
+      AccessServiceToken.decode(await _secureStore.read(accessKey(id)));
+
+  /// Null removes the token.
+  Future<void> saveAccess(String id, AccessServiceToken? access) =>
+      access == null
+          ? _secureStore.delete(accessKey(id))
+          : _secureStore.write(accessKey(id), access.encode());
+
+  PortainerSession sessionFor(
+    ServerProfile profile,
+    String secret, {
+    AccessServiceToken? access,
+  }) =>
       PortainerSession(
         baseUrl: profile.baseUrl,
         mode: profile.authMode,
         username: profile.username,
         secret: secret,
         allowBadCertificate: profile.allowBadCertificate,
+        access: access,
       );
 
   /// Checks the address is a Portainer, then that the login works.
   Future<ConnectionCheckResult> testConnection(
     ServerProfile profile, {
     required String secret,
+    AccessServiceToken? access,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final session = sessionFor(profile, secret);
+    final session = sessionFor(profile, secret, access: access);
     final dio = createDio(session, receiveTimeout: const Duration(seconds: 15));
     try {
       final api = PortainerApi(dio);

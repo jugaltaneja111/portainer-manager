@@ -47,6 +47,8 @@ The dind environment reports Docker 27.5.
 
 - **Recreate**: `POST /api/docker/{envId}/containers/{fullId}/recreate` `{"PullImage": bool}` → new
   container inspect JSON (new ID, same name). Needs the full ID (unknown id → 500).
+- Recreate runs detached from the request: it finishes even if the client stops waiting. With
+  `PullImage: false` it creates the container from whatever image the tag points to locally.
 - Start/stop of a container already in that state → **304**, which the app treats as success.
 - Stop/restart wait up to Docker's 10 s stop timeout when PID 1 ignores SIGTERM.
 
@@ -86,6 +88,7 @@ The dind environment reports Docker 27.5.
   until it is 1 (active) or 4 (error, with the message in `DeploymentStatus`).
   Git: `.../standalone/repository`.
 - Update: `PUT /api/stacks/{id}?endpointId=` `{stackFileContent, env, prune, pullImage}`.
+  The `prune` that is sent is stored as `Option.Prune` in the stack.
 - `POST /api/stacks/{id}/stop|start?endpointId=` → 200; **409 while a deploy is still running**.
 - Git: `POST /api/stacks/create/standalone/repository?endpointId=` `{name, repositoryURL,
   repositoryReferenceName ("refs/heads/main"), composeFile, repositoryAuthentication,

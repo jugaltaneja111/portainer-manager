@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ptmanager/core/errors.dart';
 import 'package:ptmanager/core/http_client.dart';
+import 'package:ptmanager/data/api/docker_api.dart';
 import 'package:ptmanager/data/api/portainer_api.dart';
 import 'package:ptmanager/data/models/models.dart';
 
@@ -125,5 +126,67 @@ void main() {
           .having((e) => e.kind, 'kind', AppErrorKind.notFound)
           .having((e) => e.message, 'message', 'No such container: ghost')),
     );
+  });
+
+  test('deploys and stops may take longer than ordinary requests', () async {
+    final (api, adapter) =
+        apiWith((options) => jsonBody({'Id': 9, 'Name': 'x'}));
+    await api.docker(1).stopContainer('a');
+    expect(adapter.lastRequest.receiveTimeout, kLongOperationTimeout);
+    await api.updateStack(9,
+        environmentId: 1, composeFile: 'services: {}', env: const []);
+    expect(adapter.lastRequest.receiveTimeout, kLongOperationTimeout);
+    await api.stack(9);
+    expect(adapter.lastRequest.receiveTimeout, kReceiveTimeout);
+  });
+
+  test('the saved prune option is read', () {
+    expect(PortainerStack.fromJson({'Id': 1}).prune, isFalse);
+    expect(PortainerStack.fromJson({'Id': 1, 'Option': null}).prune, isFalse);
+    expect(
+      PortainerStack.fromJson({
+        'Id': 1,
+        'Option': {'Prune': true},
+      }).prune,
+      isTrue,
+    );
+  });
+
+  group('matchRegistry', () {
+    Registry registry(int id, String url,
+            {String user = 'me', bool login = true}) =>
+        Registry(
+          id: id,
+          name: '$id',
+          type: 3,
+          url: url,
+          authentication: login,
+          username: user,
+        );
+
+    test('reads image names the way Docker does', () {
+      expect(imageRepository('nginx'), ('docker.io', 'library/nginx'));
+      expect(imageRepository('owner/app:1'), ('docker.io', 'owner/app'));
+      expect(
+          imageRepository('docker.io/nginx:1'), ('docker.io', 'library/nginx'));
+      expect(imageRepository('ghcr.io/owner/app:1@sha256:ab'),
+          ('ghcr.io', 'owner/app'));
+      expect(imageRepository('localhost:5000/a/b'), ('localhost:5000', 'a/b'));
+    });
+
+    test('needs the same host, a fitting path and a login', () {
+      final all = [
+        registry(1, 'docker.io', user: 'other'),
+        registry(2, 'docker.io', user: 'owner'),
+        registry(3, 'https://registry.example.com/team'),
+        registry(4, 'quay.io', login: false),
+      ];
+      expect(matchRegistry('nginx', all)?.id, 1);
+      expect(matchRegistry('owner/app', all)?.id, 2);
+      expect(matchRegistry('registry.example.com/team/x', all)?.id, 3);
+      expect(matchRegistry('registry.example.com/teams/x', all), isNull);
+      expect(matchRegistry('quay.io/x/y', all), isNull);
+      expect(matchRegistry('evil.example/docker.io/x', all), isNull);
+    });
   });
 }
