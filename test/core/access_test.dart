@@ -232,11 +232,10 @@ void main() {
               Headers.contentTypeHeader: ['text/html'],
             },
             isRedirect: true,
-            redirects: [
+          )..redirects = [
               RedirectRecord(302, 'GET',
                   Uri.parse('https://team.cloudflareaccess.com/login')),
-            ],
-          ));
+            ]);
       await expectLater(api.me(), _accessError('Cloudflare Access login'));
     });
 

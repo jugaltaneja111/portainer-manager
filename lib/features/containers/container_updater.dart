@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 
 import '../../core/errors.dart';
 import '../../data/api/docker_api.dart';
-import '../../data/models/models.dart';
 
 /// Recreates a container through Portainer, optionally on a freshly pulled
 /// image, without ever calling a slow pull a failure.

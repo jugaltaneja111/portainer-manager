@@ -59,17 +59,12 @@ class ProfilesController extends StateNotifier<List<ServerProfile>> {
     await _persist([...state, profile]);
   }
 
-  /// [secret] null keeps the stored one. [access] is stored as given, so null
-  /// removes the Cloudflare Access token.
-  Future<void> update(
-    ServerProfile profile, {
-    String? secret,
-    required AccessServiceToken? access,
-  }) async {
+  /// [secret] null keeps the stored one. The Cloudflare Access token has its
+  /// own [setAccess].
+  Future<void> update(ServerProfile profile, {String? secret}) async {
     if (secret != null) {
       await _repository.saveSecret(profile.id, secret);
     }
-    await _repository.saveAccess(profile.id, access);
     await _persist(
       state
           .map((item) => item.id == profile.id ? profile : item)
@@ -101,6 +96,10 @@ class ProfilesController extends StateNotifier<List<ServerProfile>> {
   Future<String?> secretFor(String id) => _repository.secretFor(id);
 
   Future<AccessServiceToken?> accessFor(String id) => _repository.accessFor(id);
+
+  /// Null removes the token.
+  Future<void> setAccess(String id, AccessServiceToken? access) =>
+      _repository.saveAccess(id, access);
 
   Future<ConnectionCheckResult> test(
     ServerProfile profile, {

@@ -223,7 +223,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
               .setActiveProfile(profile.id);
         }
       } else {
-        await notifier.update(profile, secret: secret, access: _access);
+        await notifier.setAccess(profile.id, _access);
+        await notifier.update(profile, secret: secret);
         // New credentials or address: reconnect.
         ref.invalidate(activeConnectionProvider);
       }
