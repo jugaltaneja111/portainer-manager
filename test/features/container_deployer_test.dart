@@ -114,6 +114,18 @@ void main() {
     expectOriginalBack();
   });
 
+  test('a lost answer to the very first step is undone as well', () async {
+    var first = true;
+    engine.intercept = (call, _) {
+      if (call != 'POST /containers/old/rename' || !first) return null;
+      first = false;
+      engine.containers['old']!['Name'] = '/web-old-1';
+      return errorBody(524, message: '');
+    };
+    await failure();
+    expectOriginalBack();
+  });
+
   test('a failed start brings the original back', () async {
     engine.intercept = (call, _) => call == 'POST /containers/new1/start'
         ? errorBody(500, message: 'port is already allocated')

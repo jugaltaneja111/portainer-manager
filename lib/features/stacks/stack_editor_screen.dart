@@ -233,6 +233,8 @@ class _EditorState extends ConsumerState<_Editor> {
       return latest;
     }
     if (!mounted) return null;
+    // Nothing is being deployed while the question is open.
+    setState(() => _busy = false);
     final stack = latest.stack;
     final by = stack.updatedBy;
     final choice = await showDialog<_Conflict>(
@@ -263,7 +265,10 @@ class _EditorState extends ConsumerState<_Editor> {
         ],
       ),
     );
-    if (choice == _Conflict.overwrite) return latest;
+    if (choice == _Conflict.overwrite) {
+      if (mounted) setState(() => _busy = true);
+      return latest;
+    }
     if (choice == _Conflict.load && mounted) {
       setState(() {
         _opened = latest;

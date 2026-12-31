@@ -29,8 +29,8 @@ class ContainerDeployer {
   final Duration settle;
 
   static final RegExp _connectionImages = RegExp(
-    'cloudflared|nginx|traefik|caddy|haproxy|swag|tailscale|headscale|'
-    'wireguard|wg-easy|zerotier|gluetun|pangolin|newt|frp|openvpn',
+    r'cloudflared|nginx|traefik|caddy|haproxy|\bswag\b|tailscale|headscale|'
+    r'wireguard|wg-easy|zerotier|gluetun|pangolin|\bnewt\b|\bfrp|openvpn',
     caseSensitive: false,
   );
 
@@ -92,10 +92,10 @@ class ContainerDeployer {
         '${source.name}-old-${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
 
     onStatus?.call('Creating the new container…');
-    await docker.renameContainer(original.id, parked);
     String? newId;
     var stopped = false;
     try {
+      await docker.renameContainer(original.id, parked);
       newId = await docker.createContainer(plan.body, name: source.name);
       await _connect(newId, plan);
       if (original.running) {
@@ -231,8 +231,12 @@ class ContainerDeployer {
               'created again.';
     }
 
-    final renamed = await _quietly(
-        () => docker.renameContainer(original.id, original.name));
+    final renamed = await _quietly(() async {
+      final now = await docker.inspectContainer(original.id);
+      if (now.name != original.name) {
+        await docker.renameContainer(original.id, original.name);
+      }
+    });
     var started = true;
     if (stopped) {
       started = await _quietly(() => docker.startContainer(original.id));

@@ -144,6 +144,7 @@ void main() {
       final store = storeWith(_token);
       final container =
           await pumpWithProfile(tester, profile: profile, secureStore: store);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('id.access'), findsOneWidget);
       expect(find.textContaining('s3cret'), findsNothing);
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Home 2');
