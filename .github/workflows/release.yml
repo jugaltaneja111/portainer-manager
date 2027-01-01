@@ -1,15 +1,70 @@
+# A version in pubspec.yaml that reaches main and has no tag yet is released:
+# test, build both apps, and only then create the tag and the release.
+# Everything else on main ends after the first job. A tag pushed by hand still
+# works. Branches and pull requests never release.
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# One at a time, so the same version can't be published twice.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  check:
+    # A manual run can be started on any branch; only main and tags count.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Is there something to release?
+        id: decide
+        run: |
+          version="$(sed -n 's/^version: *\([0-9][0-9.]*\)+[0-9][0-9]* *$/\1/p' pubspec.yaml)"
+          if [ -z "$version" ]; then
+            echo "::error file=pubspec.yaml::Couldn't read the version (expected 1.2.3+4)."
+            exit 1
+          fi
+          release=true
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in pubspec.yaml."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::Tag $GITHUB_REF_NAME is not on main."
+              exit 1
+            fi
+          else
+            found=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$version" || found=$?
+            case "$found" in
+              0) release=false; echo "v$version is already tagged; nothing to release." ;;
+              2) echo "v$version is new and will be released." ;;
+              *) echo "::error::Couldn't look up the tags."; exit 1 ;;
+            esac
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   apk:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -27,6 +82,7 @@ jobs:
           cache: true
 
       - run: flutter pub get
+      - run: flutter test
 
       - name: Configure release signing
         env:
@@ -57,6 +113,8 @@ jobs:
           if-no-files-found: error
 
   ipa:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -86,8 +144,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [apk, ipa]
+    needs: [check, apk, ipa]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -106,8 +167,22 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "Portainer Manager $GITHUB_REF_NAME" \
-            --generate-notes \
-            --verify-tag
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; nothing is published."
+            exit 0
+          fi
+          # Notes left over from an older version are not used.
+          notes=(--generate-notes)
+          if [ "$(head -n 1 .github/release-notes.md)" = "# Portainer Manager $VERSION" ]; then
+            notes=(--notes-file .github/release-notes.md)
+          fi
+          # Without a tag yet, GitHub creates it on this commit when the
+          # finished release is published.
+          where=(--target "$GITHUB_SHA")
+          if [ "$GITHUB_REF_TYPE" = tag ]; then where=(--verify-tag); fi
+          gh release create "$tag" dist/* \
+            --title "Portainer Manager $VERSION" \
+            "${notes[@]}" "${where[@]}"
