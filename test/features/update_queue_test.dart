@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ptmanager/core/http_client.dart';
 import 'package:ptmanager/data/models/models.dart';
 import 'package:ptmanager/features/updates/update_entry.dart';
 import 'package:ptmanager/features/updates/update_queue.dart';

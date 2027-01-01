@@ -47,8 +47,16 @@ The dind environment reports Docker 27.5.
 
 - **Recreate**: `POST /api/docker/{envId}/containers/{fullId}/recreate` `{"PullImage": bool}` → new
   container inspect JSON (new ID, same name). Needs the full ID (unknown id → 500).
-- Recreate runs detached from the request: it finishes even if the client stops waiting. With
-  `PullImage: false` it creates the container from whatever image the tag points to locally.
+- Recreate runs detached from the request, pull included: it finishes even if the client is gone
+  (`context.TODO()` in `recreate.go`; covered by the live tests). A plain `images/create` through
+  the proxy is the opposite: Docker stops the pull when the client goes.
+- Steps: pull, stop, rename to `<name>-old`, disconnect networks, create, connect, start, remove the
+  old one. If create, connect or start fails, the old one gets its name and networks back and is
+  started. Not covered: a failed rename (name taken) leaves it stopped, a `--rm` container is gone
+  after the stop, and a new container that starts and then ends is not rolled back.
+- Over TCP or an agent each Docker call of Portainer's, the pull included, may take 60 s at most
+  (`defaultDockerRequestTimeout`). The local socket has no limit.
+- With `PullImage: false` it creates the container from whatever image the tag points to locally.
 - Start/stop of a container already in that state → **304**, which the app treats as success.
 - Stop/restart wait up to Docker's 10 s stop timeout when PID 1 ignores SIGTERM.
 
@@ -66,7 +74,7 @@ The dind environment reports Docker 27.5.
   (`403 … unauthorized` or `500 Head …: denied`) and show as "can't check".
 - When a tag moves to another local image, `docker ps` shows the container's `Image` as a
   bare id. The real reference is `Config.Image` from inspect.
-- Updating = recreate with `PullImage: true`.
+- Updating = recreate with `PullImage: true`, see `features/updates/`.
 
 ## Console (WebSocket)
 

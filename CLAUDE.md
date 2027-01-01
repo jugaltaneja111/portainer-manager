@@ -12,7 +12,8 @@ covering standalone Docker environments only. It follows AGH Manager
 - **Never write to the production Portainer**: the container `portainer` on
   ports 9000/9443 of this host. At most, read `GET /api/system/status`. All
   writes, seeding and integration tests go to `ptr-test` (`docker compose up -d`,
-  port 9100). Its Docker environment is a `docker:dind` sidecar. Never mount the
+  port 9100). Its Docker is a `docker:dind` sidecar, added over TCP (`dind`) and over the
+  sidecar's own socket (`dind-socket`). Never mount the
   host's `/var/run/docker.sock` into the test stack.
 - Passwords, JWTs and access tokens live only in `flutter_secure_storage`,
   under the key `srv_<id>_secret` (Cloudflare Access: `srv_<id>_cf_access`). Never log them: `RedactingLogInterceptor` and
@@ -58,11 +59,21 @@ covering standalone Docker environments only. It follows AGH Manager
 - **Image updates are detected by comparing digests** (`features/containers/image_updates.dart`),
   because Portainer CE's `image_status` endpoint is Business Edition only. The
   registry digest comes from Docker's `/distribution` endpoint and is cached
-  for 30 min per image reference. "Update" (`ContainerUpdater`) pulls the image
-  as a stream first and then recreates without a pull, so neither the app's
-  timeout nor a proxy's (Cloudflare: about 100 s) cuts it off. If the answer to
-  the recreate doesn't come, the container list decides what happened.
-  Portainer's own container is never updated from the app.
+  for 30 min per image reference. Portainer's own container is never updated
+  from the app.
+- **Updates must not need the app to stay open** (`features/updates/`). iOS
+  freezes the app seconds after it is left, and Docker drops a pull whose caller
+  is gone. So `UpdateQueue` sends Portainer one recreate with `PullImage: true`
+  per container, all at once; Portainer finishes them by itself. The updates are
+  written to shared preferences first (`UpdateJournal`), and answers that were
+  missed are worked out from the container list (`judgeUpdate`). Never go back to
+  a loop that waits for one update before it sends the next.
+- **That works only over Portainer's local socket.** Over TCP or an agent,
+  Portainer's Docker client gives up after 60 s, pull included. There the app
+  still pulls first, one by one (`ContainerUpdater`), and says to keep it open.
+- **What Portainer's recreate can't bring back is refused beforehand**: `--rm`
+  containers, and a name `<name>-old` that is taken. "Update all" also skips
+  containers whose network others share, because those keep the old network id.
 - **The stack editor loads the stack itself** (`stackForEditingProvider`) and
   looks again before saving, so it can't overwrite a newer version unasked.
   Portainer stores the `prune` value of every update: always send the saved one.

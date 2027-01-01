@@ -15,7 +15,7 @@ and NPM Manager (`../npm-manager`).
 |---|---|
 | Servers | Several profiles, password or `ptr_…` access token, trust Portainer's self-signed certificate, Cloudflare Access service token, environment switcher |
 | Dashboard | Live counts, host info, disk usage, Portainer version and update notice, health banner |
-| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; image update check against the registry with an Update button (single, bulk, or per stack); recreate with image pull; duplicate/edit (keeps settings the form doesn't show; replace in place with rollback); create from scratch or a template |
+| Containers | Search, filters, group by stack, bulk actions; start, stop, restart, pause, kill, remove, rename; image update check against the registry with an Update button (single or bulk) that carries on when the app is closed; recreate with image pull; duplicate/edit (keeps settings the form doesn't show; replace in place with rollback); create from scratch or a template |
 | Logs | Follow, tail size, timestamps, stderr in red, filter, share as a file |
 | Stats | Live CPU, memory, network and block I/O charts |
 | Console | `docker exec` or attach over WebSocket, xterm terminal, extra key bar (Esc, Tab, Ctrl, arrows) |
@@ -55,7 +55,7 @@ lib/
     repositories/      profile_repository (profiles + secrets + connection test)
   features/            profiles, environments, dashboard, containers, stacks,
                        images, volumes, networks, templates, events, admin,
-                       health, settings, common
+                       health, updates, settings, common
   widgets/             async view, auto refresh, action runner, code editor,
                        form fields, dialogs, state chips
 ```
@@ -86,7 +86,7 @@ PTR_TEST_URL=http://localhost:9100 scripts/flutter.sh flutter test test/integrat
 docker compose down -v      # wipe it
 ```
 
-The test Portainer's only environment is a **`docker:dind` sidecar**, so tests
+The test Portainer's only Docker is a **`docker:dind` sidecar**, so tests
 can never touch the host's real containers. It is also completely separate from
 the real Portainer on this host (container `portainer`, ports 9000/9443): never
 point integration tests, seeding or experiments at that one.
