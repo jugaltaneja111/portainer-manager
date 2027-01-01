@@ -33,7 +33,7 @@ features, OAuth login, push notifications.
 |---|---|
 | Unsigned IPA | Must be re-signed (Sideloadly with a free Apple ID) to install on iOS. |
 | Free Apple ID | ~7-day expiry, max 3 sideloaded apps, Developer Mode on iOS 16+, **no push notifications**. Health alerts are in-app only. |
-| macOS CI minutes | The iOS workflow runs only on tags and manual dispatch. |
+| macOS CI minutes | iOS is built only for a release, on hand-pushed tags and on manual runs. |
 | Local builds | No local Flutter install is needed: `scripts/flutter.sh` runs everything in the `ghcr.io/cirruslabs/flutter:3.44.0` image, which also has the Android SDK. iOS builds need the GitHub macOS runner. |
 
 ## Architecture
@@ -129,7 +129,21 @@ set. The icon is original: it is not the Portainer or Docker logo.
 | `ci.yml` | push to `main`, PRs, manual | format check, analyze, test; manual runs also test against a disposable Portainer |
 | `android.yml` | push to `main`, `v*` tags, manual | `app-release.apk` |
 | `ios-unsigned.yml` | `v*` tags, manual | `PortainerManager-<version>-unsigned.ipa` |
-| `release.yml` | `v*` tags | GitHub Release with the APK and the unsigned IPA |
+| `release.yml` | a new version on `main`, `v*` tags | tag and GitHub Release with the APK and the unsigned IPA |
+
+**Releasing:** merging a new version to `main` releases it. Nothing has to be
+tagged by hand.
+
+1. On your branch, raise `version` in `pubspec.yaml` (both parts, for example
+   `0.3.0+5`) and `kAppVersion` in `lib/core/app_info.dart`, and rewrite
+   `.github/release-notes.md` with the new version in its first line.
+2. Merge to `main`. `release.yml` sees that the version has no tag, runs the
+   tests, builds both apps, and then creates the tag and the release together. If
+   a build fails there is no tag and no release; fix it, or re-run the workflow.
+
+A push to `main` with a version that is already tagged releases nothing, and
+branches and pull requests never release. A `v*` tag pushed by hand still works
+when it matches `pubspec.yaml` and is on `main`.
 
 **Android release key:** every APK, whether from CI or a local build, is signed
 with one permanent key, so new versions install over old ones. The key lives

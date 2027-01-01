@@ -17,6 +17,8 @@ covering standalone Docker environments only. It follows AGH Manager
 - Passwords, JWTs and access tokens live only in `flutter_secure_storage`,
   under the key `srv_<id>_secret` (Cloudflare Access: `srv_<id>_cf_access`). Never log them: `RedactingLogInterceptor` and
   `redactUrl` exist for this.
+- **Merging a new `version` in `pubspec.yaml` to `main` releases it**
+  (`release.yml`). Raise it only when a release is wanted.
 - Don't use the Portainer or Docker logos. The icon is
   `assets/icon/app_icon.svg`.
 
