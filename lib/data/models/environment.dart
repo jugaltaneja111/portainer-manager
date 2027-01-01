@@ -41,10 +41,14 @@ class Environment {
   /// This app manages standalone Docker environments only.
   bool get isSupported => isDocker && !isSwarm;
 
+  /// Portainer talks to this Docker over its own machine's socket. Only then
+  /// may a single Docker call of Portainer's, such as an image pull, take
+  /// longer than 60 seconds.
+  bool get isLocalSocket =>
+      type == 1 && (url.startsWith('unix://') || url.startsWith('npipe://'));
+
   String get typeLabel => switch (type) {
-        1 => url.startsWith('unix://') || url.startsWith('npipe://')
-            ? 'Docker (local socket)'
-            : 'Docker API',
+        1 => isLocalSocket ? 'Docker (local socket)' : 'Docker API',
         2 => 'Docker agent',
         3 => 'Azure ACI',
         4 => 'Edge agent',

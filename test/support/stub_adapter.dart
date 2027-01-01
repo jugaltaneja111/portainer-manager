@@ -48,6 +48,7 @@ class StubAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    await requestStream?.drain<void>(); // Sent, as far as dio can tell.
     return handler(options);
   }
 

@@ -33,6 +33,7 @@ import '../features/profiles/profile_edit_screen.dart';
 import '../features/profiles/profiles_screen.dart';
 import '../features/settings/about_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/updates/updates_screen.dart';
 import 'more_screen.dart';
 import 'providers.dart';
 import 'shell.dart';
@@ -59,7 +60,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       ShellRoute(
         builder: (context, state, child) => HealthWatcher(
-          child: AppShell(location: state.matchedLocation, child: child),
+          child: UpdateWatcher(
+            child: AppShell(location: state.matchedLocation, child: child),
+          ),
         ),
         routes: [
           _route('/', (_) => const DashboardScreen()),
@@ -169,6 +172,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       _route('/users', (_) => const UsersScreen()),
       _route('/portainer-settings', (_) => const PortainerSettingsScreen()),
       _route('/backup', (_) => const BackupScreen()),
+      _route('/updates', (_) => const UpdatesScreen()),
       _route('/health', (_) => const HealthScreen()),
       _route('/settings', (_) => const SettingsScreen()),
       _route('/about', (_) => const AboutScreen()),

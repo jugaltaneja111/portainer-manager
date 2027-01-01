@@ -107,12 +107,18 @@ class ApiBase {
     Map<String, dynamic>? headers,
     ResponseType? responseType,
     Duration? receiveTimeout,
+    void Function()? onSent,
   }) {
     return run(
       () => dio.post(
         path,
         data: data,
         queryParameters: query,
+        onSendProgress: onSent == null
+            ? null
+            : (sent, total) {
+                if (sent >= total) onSent();
+              },
         options: Options(
           headers: headers,
           responseType: responseType,
@@ -128,12 +134,14 @@ class ApiBase {
     Object? data,
     Map<String, dynamic>? query,
     Duration? receiveTimeout,
+    void Function()? onSent,
   }) async {
     final response = await post(
       path,
       data: data,
       query: query,
       receiveTimeout: receiveTimeout,
+      onSent: onSent,
     );
     return asMap(response.data);
   }

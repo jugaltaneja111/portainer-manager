@@ -11,6 +11,7 @@ import '../../widgets/auto_refresh.dart';
 import '../../widgets/state_chip.dart';
 import '../environments/environment_picker.dart';
 import 'container_actions.dart';
+import '../updates/updates_screen.dart';
 import 'image_updates.dart';
 
 enum ContainerFilter { all, running, stopped, unhealthy, updates }
@@ -203,6 +204,7 @@ class _ContainersScreenState extends ConsumerState<ContainersScreen> {
         providers: [containersProvider],
         child: Column(
           children: [
+            const UpdatesBanner(),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: TextField(

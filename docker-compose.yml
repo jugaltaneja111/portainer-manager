@@ -1,7 +1,8 @@
 # Disposable Portainer for development and integration tests.
 # Separate from the real Portainer on this host (container `portainer`, ports
-# 9000/9443): own name, own ports, own volumes. Its only Docker environment is
-# a docker:dind sidecar, so nothing here can touch the host's containers.
+# 9000/9443): own name, own ports, own volumes. Its only Docker is a
+# docker:dind sidecar, added twice (over TCP and over the sidecar's socket), so
+# nothing here can touch the host's containers.
 # Safe to `docker compose down -v` and wipe.
 #
 #   UI + API  http://localhost:9100  and  https://localhost:9543 (self-signed)
@@ -18,6 +19,7 @@ services:
       DOCKER_TLS_CERTDIR: "" # plain tcp://dind:2375, reachable only on this compose network
     volumes:
       - dind:/var/lib/docker
+      - dind-run:/var/run # its own socket, for Portainer's "local" environment
     healthcheck:
       test: ["CMD", "docker", "info"]
       interval: 3s
@@ -36,6 +38,7 @@ services:
       - "9543:9443"
     volumes:
       - data:/data
+      - dind-run:/var/run # the sidecar's docker.sock, never the host's
     depends_on:
       dind:
         condition: service_healthy
@@ -54,4 +57,5 @@ services:
 
 volumes:
   dind:
+  dind-run:
   data:

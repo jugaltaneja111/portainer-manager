@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../widgets/actions.dart';
 import '../../widgets/app_dialogs.dart';
 import 'container_updater.dart';
+import 'image_updates.dart';
 
 enum ContainerAction {
   start('Start', Icons.play_arrow),
@@ -241,7 +242,8 @@ Future<void> renameContainer(
   );
 }
 
-/// Recreates with the same configuration; returns the new container id.
+/// Recreates with the same configuration; returns the new container id, or
+/// null when there is none yet: with a pull, the updates page takes over.
 Future<String?> recreateContainer(
   BuildContext context,
   WidgetRef ref,
@@ -296,6 +298,10 @@ Future<String?> recreateContainer(
     },
   );
   if (pull == null || !context.mounted) return null;
+  if (pull && !target.isPortainer) {
+    startUpdates(context, ref, [target.id], replacePage: true);
+    return null;
+  }
   final env = await ref.read(activeEnvironmentProvider.future);
   final connection = await ref.read(activeConnectionProvider.future);
   if (env == null || connection == null || !context.mounted) return null;

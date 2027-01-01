@@ -39,6 +39,15 @@ class ContainerDeployer {
   static bool mayCarryConnection(ContainerDetails container) =>
       _connectionImages.hasMatch('${container.image} ${container.name}');
 
+  static final RegExp _nameServers = RegExp(
+    r'adguard|pi-?hole|technitium|unbound|dnsmasq|coredns|bind9|blocky',
+    caseSensitive: false,
+  );
+
+  /// Containers that other downloads on the server may need to look up names.
+  static bool mayResolveNames(ContainerDetails container) =>
+      _nameServers.hasMatch('${container.image} ${container.name}');
+
   Future<DeployedContainer> deploy(
     ContainerForm form, {
     ContainerDetails? source,

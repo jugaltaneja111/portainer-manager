@@ -358,20 +358,16 @@ class _ImageUpdateCard extends ConsumerWidget {
             ),
             if (update?.isAvailable ?? false)
               FilledButton.icon(
-                onPressed: () async {
-                  final newId = await updateContainerImage(
-                    context,
-                    ref,
-                    id: c.id,
-                    name: c.name,
-                    image: c.image,
-                    isPortainer: c.isPortainer,
-                    stack: c.composeProject,
-                  );
-                  if (newId != null && newId != c.id && context.mounted) {
-                    context.pushReplacement('/containers/$newId');
-                  }
-                },
+                onPressed: () => updateContainerImage(
+                  context,
+                  ref,
+                  id: c.id,
+                  name: c.name,
+                  image: c.image,
+                  isPortainer: c.isPortainer,
+                  stack: c.composeProject,
+                  replacePage: true,
+                ),
                 icon: const Icon(Icons.system_update_alt, size: 18),
                 label: const Text('Update'),
               )

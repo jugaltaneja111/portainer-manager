@@ -27,6 +27,9 @@ import 'package:ptmanager/data/models/models.dart';
 import 'package:ptmanager/features/containers/container_deployer.dart';
 import 'package:ptmanager/features/containers/container_form.dart';
 import 'package:ptmanager/features/containers/container_updater.dart';
+import 'package:ptmanager/features/updates/update_entry.dart';
+import 'package:ptmanager/features/updates/update_queue.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final String? _url = Platform.environment['PTR_TEST_URL'];
 final String _user = Platform.environment['PTR_TEST_USER'] ?? 'admin';
@@ -355,6 +358,271 @@ void main() {
         expect(copy.running, isTrue);
         expect(statuses.first, contains('Pulling alpine:3.20'));
         expect(statuses.last, contains('Recreating'));
+      });
+    });
+
+    // The app is cut off right after it handed the updates over, and nothing
+    // of it is left running. Uses the environment on the sidecar's socket.
+    group('updates with the app closed', () {
+      late DockerApi local;
+      late SharedPreferences preferences;
+      final prefix = 'it-closed-$_suffix';
+      const timings = UpdateTimings(
+        look: Duration(seconds: 1),
+        replace: Duration(seconds: 20),
+        stuck: Duration(seconds: 30),
+      );
+
+      setUp(() async {
+        final environment =
+            (await api.environments()).firstWhere((env) => env.isLocalSocket);
+        local = api.docker(environment.id);
+        SharedPreferences.setMockInitialValues({});
+        preferences = await SharedPreferences.getInstance();
+        addTearDown(() async {
+          for (final c in await local.containers()) {
+            if (c.name.startsWith(prefix)) {
+              await _quietly(() => local.removeContainer(c.id, force: true));
+            }
+          }
+        });
+      });
+
+      /// A container on [reference], whose local copy is really an old alpine,
+      /// so the registry has something else under that name.
+      Future<String> outdated(
+        String name,
+        String reference, {
+        List<String> cmd = const ['sleep', '600'],
+        Map<String, dynamic> hostConfig = const {},
+        Map<String, dynamic> config = const {},
+      }) async {
+        final alpine = (await local.images())
+            .firstWhere((image) => image.tags.contains('alpine:3.20'));
+        final (repo, tag) = splitImageReference(reference);
+        await local.tagImage(alpine.id, repo: repo, tag: tag);
+        final id = await local.createContainer({
+          'Image': reference,
+          'Cmd': cmd,
+          'StopTimeout': 1,
+          'Env': ['KEPT=yes'],
+          'Labels': {'it': name},
+          'HostConfig': {
+            'RestartPolicy': {'Name': 'unless-stopped'},
+            ...hostConfig,
+          },
+          ...config,
+        }, name: '$prefix-$name');
+        await local.startContainer(id);
+        return id;
+      }
+
+      UpdateQueue open(DockerApi docker) => UpdateQueue(
+            journal: UpdateJournal(preferences),
+            scope: () async => UpdateScope(
+              profileId: 'p',
+              docker: docker,
+              portainerDownloads: true,
+            ),
+            timings: timings,
+          );
+
+      /// Starts the updates from a connection of its own and kills that.
+      Future<void> startAndVanish(List<String> ids) async {
+        final phone = PortainerSession(
+          baseUrl: normalizeBaseUrl(_url!),
+          mode: AuthMode.password,
+          username: _user,
+          secret: _password,
+          allowBadCertificate: true,
+        );
+        final dio = createDio(phone);
+        final queue = open(PortainerApi(dio).docker(local.environmentId));
+        await queue.start(ids);
+        expect(queue.state.error, isNull);
+        dio.close(force: true);
+        phone.close();
+        queue.dispose();
+      }
+
+      Future<ContainerDetails?> named(String name) async {
+        for (final c in await local.containers()) {
+          if (c.name == '$prefix-$name') return local.inspectContainer(c.id);
+        }
+        return null;
+      }
+
+      /// Only reads the container list: whatever happens, the server does it.
+      Future<ContainerDetails> replaced(String name, String oldId) async {
+        for (var i = 0; i < 120; i++) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          final ids = (await local.containers()).map((c) => c.id);
+          final current = ids.contains(oldId) ? null : await named(name);
+          if (current != null) return current;
+        }
+        fail('$name was not replaced');
+      }
+
+      /// The app opened again: looks until nothing is running.
+      Future<Map<String, UpdateEntry>> reopen() async {
+        final queue = open(local);
+        addTearDown(queue.dispose);
+        for (var i = 0; i < 90; i++) {
+          await queue.look();
+          if (!queue.state.entries.any((entry) => entry.isActive)) break;
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        return {
+          for (final entry in queue.state.entries)
+            entry.name.substring(prefix.length + 1): entry,
+        };
+      }
+
+      test('a download by the app dies with the app', () async {
+        const reference = 'node:22-bookworm';
+        final cancel = CancelToken();
+        try {
+          await for (final progress
+              in local.pullImage(reference, cancelToken: cancel)) {
+            if (progress.fraction != null) cancel.cancel();
+          }
+        } catch (_) {}
+        await Future<void>.delayed(const Duration(seconds: 45));
+        final tags = (await local.images()).expand((image) => image.tags);
+        expect(tags, isNot(contains(reference)));
+      });
+
+      test('one container is updated all the same', () async {
+        final network = await local.createNetwork(
+            name: '$prefix-net', subnet: '10.78.5.0/24');
+        addTearDown(() => _quietly(() => local.removeNetwork(network)));
+        final old = await outdated(
+          'one',
+          'python:3.12-slim',
+          hostConfig: {
+            'NetworkMode': '$prefix-net',
+            'CapAdd': ['NET_ADMIN'],
+            'Memory': 64 * 1024 * 1024,
+          },
+          config: {
+            'NetworkingConfig': {
+              'EndpointsConfig': {
+                '$prefix-net': {
+                  'Aliases': ['one-alias'],
+                  'IPAMConfig': {'IPv4Address': '10.78.5.9'},
+                },
+              },
+            },
+          },
+        );
+        final before = await local.inspectContainer(old);
+        await startAndVanish([old]);
+        // It was still itself when the app went away.
+        expect((await local.inspectContainer(old)).running, isTrue);
+
+        final after = await replaced('one', old);
+        expect(after.imageId, isNot(before.imageId));
+        expect(after.running, isTrue);
+        expect(after.env, contains('KEPT=yes'));
+        expect(after.labels['it'], 'one');
+        for (final key in [
+          'CapAdd',
+          'Memory',
+          'RestartPolicy',
+          'NetworkMode',
+        ]) {
+          expect(after.hostConfig[key], before.hostConfig[key], reason: key);
+        }
+        expect(after.networks.single.ipAddress, '10.78.5.9');
+        final result = (await reopen())['one']!;
+        expect(result.phase, UpdatePhase.done);
+        expect(result.newId, after.id);
+        expect(result.message, isNull);
+      });
+
+      test('a whole list finishes, and each result is told apart', () async {
+        final good1 = await outdated('good1', 'python:3.13-slim');
+        final good2 = await outdated('good2', 'httpd:2.4-alpine');
+        final good3 = await outdated('good3', 'memcached:1.6-alpine');
+        // Handed over last: the app may be connected through it.
+        final proxy = await outdated('proxy', 'traefik:v3.1', hostConfig: {
+          'NetworkMode': 'host'
+        }, config: {
+          'Entrypoint': ['sleep', '600'],
+          'Cmd': <String>[],
+        });
+        // No sleep in there, so it can't start.
+        final cantStart = await outdated('cantstart', 'hello-world:latest');
+        final cantStartHost = await outdated(
+          'cantstart-host',
+          'hello-world:linux',
+          hostConfig: {'NetworkMode': 'host'},
+        );
+        final noImage = await outdated('noimage', 'alpine:no-such-tag-it');
+        // Debian has no /etc/alpine-release: starts, then ends.
+        final crashes = await outdated(
+          'crashes',
+          'python:3.11-slim',
+          cmd: ['sh', '-c', 'test -e /etc/alpine-release || exit 3; sleep 600'],
+          hostConfig: {
+            'RestartPolicy': {'Name': 'no'},
+          },
+        );
+        await startAndVanish([
+          proxy,
+          good1,
+          good2,
+          good3,
+          cantStart,
+          cantStartHost,
+          noImage,
+          crashes,
+        ]);
+
+        await replaced('good1', good1);
+        await replaced('good2', good2);
+        await replaced('good3', good3);
+        expect((await replaced('proxy', proxy)).running, isTrue);
+        await replaced('crashes', crashes);
+
+        final results = await reopen();
+        for (final name in ['good1', 'good2', 'good3', 'proxy']) {
+          expect(results[name]!.phase, UpdatePhase.done, reason: name);
+          expect(results[name]!.message, isNull, reason: name);
+        }
+        for (final name in ['cantstart', 'cantstart-host', 'noimage']) {
+          final result = results[name]!;
+          expect(result.phase, UpdatePhase.failed, reason: name);
+          final original = await local.inspectContainer(result.containerId);
+          expect(original.name, '$prefix-$name');
+          expect(original.running, isTrue, reason: name);
+        }
+        expect(results['cantstart']!.message, contains('back and running'));
+        expect(results['noimage']!.message, contains('left alone'));
+        expect(results['crashes']!.phase, UpdatePhase.done);
+        expect(results['crashes']!.message, contains('not running'));
+        final leftovers = (await local.containers())
+            .where((c) => c.name.startsWith(prefix) && c.name.endsWith('-old'));
+        expect(leftovers, isEmpty);
+      }, timeout: const Timeout(Duration(minutes: 8)));
+
+      test('with the app open, the answers arrive by themselves', () async {
+        final ok = await outdated('ok', 'busybox:1.36');
+        final bad = await outdated('bad', 'alpine:no-such-tag-it');
+        final queue = open(local);
+        addTearDown(queue.dispose);
+        await queue.start([ok, bad]);
+        for (var i = 0; i < 90; i++) {
+          if (!queue.state.entries.any((entry) => entry.isActive)) break;
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        final byName = {for (final e in queue.state.entries) e.name: e};
+        expect(byName['$prefix-ok']!.phase, UpdatePhase.done);
+        final failed = byName['$prefix-bad']!;
+        expect(failed.phase, UpdatePhase.failed);
+        expect(failed.inferred, isFalse);
+        expect(failed.message, contains('no-such-tag-it'));
+        expect((await local.inspectContainer(bad)).running, isTrue);
       });
     });
 

@@ -33,6 +33,13 @@ fi
 [ -n "$ENV_ID" ] && [ "$ENV_ID" != null ] || { echo "environment create failed"; exit 1; }
 echo "environment dind: $ENV_ID"
 
+# The same engine over its socket, the way a Portainer usually reaches its own
+# host. Only there does Portainer wait for long image pulls.
+if ! curl -fs "$P/api/endpoints" -H "$AUTH" | jq -e '.[] | select(.Name=="dind-socket")' >/dev/null; then
+  curl -fs -o /dev/null -w 'environment dind-socket: %{http_code}\n' -X POST "$P/api/endpoints" -H "$AUTH" \
+    -F Name=dind-socket -F EndpointCreationType=1
+fi
+
 # Sample resources, created directly on dind.
 docker network create sample-net >/dev/null 2>&1 || true
 docker volume create sample-data >/dev/null 2>&1 || true

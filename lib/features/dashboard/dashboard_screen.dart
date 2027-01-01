@@ -13,6 +13,7 @@ import '../../widgets/form_fields.dart';
 import '../environments/environment_picker.dart';
 import '../containers/image_updates.dart';
 import '../health/health_banner.dart';
+import '../updates/updates_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -100,6 +101,7 @@ class _DashboardBody extends ConsumerWidget {
             ),
           ),
         const HealthBanner(),
+        const UpdatesBanner(),
         const ImageUpdatesBanner(),
         dashboard.when(
           loading: () => const Padding(

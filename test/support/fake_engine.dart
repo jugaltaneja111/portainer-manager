@@ -16,6 +16,9 @@ class FakeEngine {
   /// By id. Values are inspect JSON.
   final Map<String, Map<String, dynamic>> containers = {};
 
+  /// Tag to image id.
+  final Map<String, String> images = {};
+
   /// Method and path (without the prefix) of every call, in order.
   final List<String> calls = [];
 
@@ -59,6 +62,15 @@ class FakeEngine {
     final path = options.path.replaceFirst(_docker, '');
 
     if (path == '/api/endpoints/1/registries') return jsonBody([]);
+    if (path == '/images/json') {
+      return jsonBody([
+        for (final entry in images.entries)
+          {
+            'Id': entry.value,
+            'RepoTags': [entry.key],
+          },
+      ]);
+    }
     if (path == '/images/create') {
       return ResponseBody.fromString('{"status":"done"}\n', 200);
     }
@@ -69,6 +81,8 @@ class FakeEngine {
             'Id': entry.key,
             'Names': [entry.value['Name']],
             'State': (entry.value['State'] as Map)['Status'],
+            'Image': (entry.value['Config'] as Map?)?['Image'],
+            'HostConfig': entry.value['HostConfig'],
           },
       ]);
     }

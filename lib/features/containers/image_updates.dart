@@ -10,10 +10,9 @@ import '../../app/providers.dart';
 import '../../core/errors.dart';
 import '../../core/state_tone.dart';
 import '../../data/models/models.dart';
-import '../../widgets/actions.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/state_chip.dart';
-import 'container_updater.dart';
+import '../updates/update_queue.dart';
 
 /// How long a registry answer is trusted before it is asked again.
 const Duration kImageUpdateTtl = Duration(minutes: 30);
@@ -253,9 +252,10 @@ class UpdateBadge extends StatelessWidget {
       const StateChip(label: 'update', tone: StateTone.warn);
 }
 
-/// Pulls the newest image and recreates [container] with the same settings.
-/// Returns the new container id.
-Future<String?> updateContainerImage(
+/// Pulls the newest image and recreates the container with the same settings.
+/// Opens the updates page, which shows how it goes; [replacePage] puts it in
+/// place of the container's own page, which goes away with the container.
+Future<void> updateContainerImage(
   BuildContext context,
   WidgetRef ref, {
   required String id,
@@ -263,6 +263,7 @@ Future<String?> updateContainerImage(
   required String image,
   required bool isPortainer,
   String? stack,
+  bool replacePage = false,
 }) async {
   if (isPortainer) {
     await showDialog<void>(
@@ -283,106 +284,104 @@ Future<String?> updateContainerImage(
         ],
       ),
     );
-    return null;
+    return;
   }
+  final all = ref.read(containersProvider).value ?? const [];
+  final container = all.where((c) => c.id == id).firstOrNull;
+  final guests = container == null
+      ? const <ContainerSummary>[]
+      : networkGuests(container, all);
+  final stopped =
+      container != null && !container.isRunning && !container.isPaused;
   final ok = await confirmAction(
     context,
     title: 'Update "$name"?',
-    message: 'Pulls the newest $image and recreates the container with the '
-        'same settings. Anything stored outside volumes is lost.'
-        '${stack == null ? '' : '\n\nIt belongs to stack "$stack"; the '
-            'stack\'s other containers aren\'t touched.'}',
+    message: [
+      'Pulls the newest $image and recreates the container with the same '
+          'settings. Anything stored outside volumes is lost.',
+      if (stack != null)
+        'It belongs to stack "$stack"; the stack\'s other containers aren\'t '
+            'touched.',
+      if (stopped) 'It is stopped now and will be started.',
+      if (guests.isNotEmpty)
+        '${guests.map((c) => c.name).join(', ')} '
+            '${guests.length == 1 ? 'uses' : 'use'} its network and will lose '
+            'it until recreated. Redeploying their stack is the safer way.',
+    ].join('\n\n'),
     confirmLabel: 'Update',
   );
-  if (!ok || !context.mounted) return null;
-  final env = await requireEnvironmentFor(ref);
-  if (!context.mounted) return null;
-  String? newId;
-  final status = ValueNotifier<String?>(null);
-  await runAction(
-    context,
-    ref,
-    () async {
-      newId = await ContainerUpdater(env.docker).recreate(
-        id,
-        pullImage: true,
-        onStatus: (text) => status.value = text,
-      );
-    },
-    progress: 'Pulling $image and recreating $name…',
-    status: status,
-    success: '$name updated.',
-  );
-  return newId;
+  if (!ok || !context.mounted) return;
+  startUpdates(context, ref, [id], replacePage: replacePage);
 }
 
-/// Updates several containers one after another; Portainer itself is skipped.
+/// Hands [ids] to the update queue and shows the updates page.
+void startUpdates(
+  BuildContext context,
+  WidgetRef ref,
+  List<String> ids, {
+  bool replacePage = false,
+}) {
+  unawaited(ref.read(updateQueueProvider.notifier).start(ids));
+  if (replacePage) {
+    context.pushReplacement('/updates');
+  } else {
+    context.push('/updates');
+  }
+}
+
+/// Updates several containers; Portainer itself and containers whose network
+/// others share are skipped.
 Future<void> updateContainerImages(
   BuildContext context,
   WidgetRef ref,
   List<ContainerSummary> containers,
 ) async {
-  final targets = containers.where((c) => !c.isPortainer).toList();
-  final skipped = containers.length - targets.length;
+  final all = ref.read(containersProvider).value ?? containers;
+  final running = {
+    for (final entry in ref.read(currentUpdatesProvider))
+      if (entry.isActive) entry.containerId,
+  };
+  final others = containers.where((c) => !c.isPortainer).toList();
+  final shared = {
+    for (final c in others)
+      if (networkGuests(c, all).isNotEmpty) c.name: networkGuests(c, all),
+  };
+  final targets = others
+      .where((c) => !shared.containsKey(c.name) && !running.contains(c.id))
+      .toList();
+  final skippedPortainer = others.length != containers.length;
+  final notes = [
+    if (skippedPortainer)
+      'Portainer itself is skipped: update it from the host.',
+    for (final MapEntry(key: name, value: guests) in shared.entries)
+      '$name is skipped: ${guests.map((c) => c.name).join(', ')} '
+          '${guests.length == 1 ? 'uses' : 'use'} its network and would lose '
+          'it. Redeploy their stack instead.',
+  ];
   if (targets.isEmpty) {
-    showMessage(context, 'Portainer can\'t update itself from the app.');
+    if (notes.isEmpty) {
+      context.push('/updates');
+      return;
+    }
+    showMessage(context, notes.join(' '));
     return;
   }
+  final stopped = targets.where((c) => !c.isRunning && !c.isPaused).toList();
   final ok = await confirmAction(
     context,
     title: 'Update ${targets.length} '
         '${targets.length == 1 ? 'container' : 'containers'}?',
-    message: 'Each one pulls its newest image and is recreated with the same '
-        'settings. Anything stored outside volumes is lost.\n\n'
-        '${targets.map((c) => c.name).join(', ')}'
-        '${skipped > 0 ? '\n\nPortainer itself is skipped: update it from '
-            'the host.' : ''}',
+    message: [
+      'Each one pulls its newest image and is recreated with the same '
+          'settings. Anything stored outside volumes is lost.',
+      targets.map((c) => c.name).join(', '),
+      if (stopped.isNotEmpty)
+        'Stopped now, and will be started: '
+            '${stopped.map((c) => c.name).join(', ')}.',
+      ...notes,
+    ].join('\n\n'),
     confirmLabel: 'Update',
   );
   if (!ok || !context.mounted) return;
-  final env = await requireEnvironmentFor(ref);
-  if (!context.mounted) return;
-  final failures = <String>[];
-  final unfinished = <String>[];
-  final status = ValueNotifier<String?>(null);
-  final updater = ContainerUpdater(env.docker);
-  await runAction(
-    context,
-    ref,
-    () async {
-      for (final (index, container) in targets.indexed) {
-        try {
-          await updater.recreate(
-            container.id,
-            pullImage: true,
-            onStatus: (text) =>
-                status.value = '${index + 1} of ${targets.length}: $text',
-          );
-        } on AppError catch (error) {
-          (error.kind == AppErrorKind.timeout ? unfinished : failures)
-              .add(container.name);
-        } catch (_) {
-          failures.add(container.name);
-        }
-      }
-      if (failures.isNotEmpty || unfinished.isNotEmpty) {
-        throw AppError(
-          AppErrorKind.unknown,
-          [
-            if (failures.isNotEmpty)
-              'Update failed for ${failures.join(', ')}.',
-            if (unfinished.isNotEmpty)
-              'No answer in time for ${unfinished.join(', ')}; Portainer may '
-                  'still be working on it.',
-          ].join(' '),
-        );
-      }
-    },
-    status: status,
-    progress: 'Updating ${targets.length} '
-        '${targets.length == 1 ? 'container' : 'containers'}…',
-    success: targets.length == 1
-        ? '${targets.first.name} updated.'
-        : '${targets.length} containers updated.',
-  );
+  startUpdates(context, ref, [for (final c in targets) c.id]);
 }

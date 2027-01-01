@@ -114,17 +114,19 @@ class DockerApi extends ApiBase {
   /// image. Needs the full container id. Returns the new container.
   ///
   /// Portainer answers only when everything is done, and carries on when the
-  /// caller stops waiting. Screens use `ContainerUpdater`, which copes with
-  /// both.
+  /// caller stops waiting. Screens use `UpdateQueue` or `ContainerUpdater`,
+  /// which cope with both. [onSent] is called once the request has left.
   Future<ContainerDetails> recreateContainer(
     String fullId, {
     bool pullImage = false,
+    void Function()? onSent,
   }) async =>
       ContainerDetails(
         await postJson(
           '$_helpers/containers/$fullId/recreate',
           data: {'PullImage': pullImage},
           receiveTimeout: kLongOperationTimeout,
+          onSent: onSent,
         ),
       );
 

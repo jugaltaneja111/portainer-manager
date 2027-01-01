@@ -45,6 +45,7 @@ class ContainerSummary {
     required this.labels,
     required this.networks,
     required this.mountNames,
+    this.networkMode = '',
   });
 
   final String id;
@@ -65,6 +66,10 @@ class ContainerSummary {
 
   /// Volume names (named volumes only) and bind sources.
   final List<String> mountNames;
+
+  /// `bridge`, `host`, a network's name, or `container:<id>` when it shares
+  /// another container's network.
+  final String networkMode;
 
   String get name => containerName(names, fallback: shortId(id));
 
@@ -121,9 +126,22 @@ class ContainerSummary {
           })
           .where((name) => name.isNotEmpty)
           .toList(growable: false),
+      networkMode: asString(asMap(json['HostConfig'])['NetworkMode']),
     );
   }
 }
+
+/// The containers that use [host]'s network (a VPN container's clients, for
+/// example). They lose it for good when [host] is replaced.
+List<ContainerSummary> networkGuests(
+  ContainerSummary host,
+  List<ContainerSummary> all,
+) =>
+    all
+        .where((c) =>
+            c.networkMode == 'container:${host.id}' ||
+            c.networkMode == 'container:${host.name}')
+        .toList(growable: false);
 
 StateTone stateTone(String state, {String? health}) {
   if (health == 'unhealthy') return StateTone.bad;
