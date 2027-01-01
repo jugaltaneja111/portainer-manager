@@ -149,6 +149,7 @@ class UpdatesScreen extends ConsumerWidget {
             if (entries.isNotEmpty || queue.handingOver)
               _Advice(
                 handingOver: queue.handingOver,
+                unconfirmed: queue.unconfirmed,
                 needsApp: queue.needsApp,
                 entries: entries,
               )
@@ -173,11 +174,13 @@ class UpdatesScreen extends ConsumerWidget {
 class _Advice extends StatelessWidget {
   const _Advice({
     required this.handingOver,
+    required this.unconfirmed,
     required this.needsApp,
     required this.entries,
   });
 
   final bool handingOver;
+  final bool unconfirmed;
   final bool needsApp;
   final List<UpdateEntry> entries;
 
@@ -190,27 +193,34 @@ class _Advice extends StatelessWidget {
             StateTone.warn,
             'Handing the list to Portainer. Keep the app open for a moment.',
           )
-        : active && needsApp
+        : active && unconfirmed
             ? (
-                Icons.phonelink_ring,
+                Icons.signal_wifi_bad,
                 StateTone.warn,
-                'Keep the app open. Portainer reaches this environment over '
-                    'the network and can\'t wait for long downloads there, so '
-                    'the app runs these updates itself.',
+                'The server isn\'t answering right now, so some updates may '
+                    'not have arrived. Keep the app open until it does.',
               )
-            : active
+            : active && needsApp
                 ? (
-                    Icons.cloud_done_outlined,
-                    StateTone.good,
-                    'Portainer has the list. You can close the app; the '
-                        'updates carry on, and the results are here when you '
-                        'come back.',
+                    Icons.phonelink_ring,
+                    StateTone.warn,
+                    'Keep the app open. Portainer reaches this environment over '
+                        'the network and can\'t wait for long downloads there, so '
+                        'the app runs these updates itself.',
                   )
-                : (
-                    Icons.flag_outlined,
-                    StateTone.idle,
-                    'Finished: ${summarizeUpdates(entries)}.',
-                  );
+                : active
+                    ? (
+                        Icons.cloud_done_outlined,
+                        StateTone.good,
+                        'Portainer has the list. You can close the app; the '
+                            'updates carry on, and the results are here when you '
+                            'come back.',
+                      )
+                    : (
+                        Icons.flag_outlined,
+                        StateTone.idle,
+                        'Finished: ${summarizeUpdates(entries)}.',
+                      );
     final scheme = Theme.of(context).colorScheme;
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),

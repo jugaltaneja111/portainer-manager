@@ -525,8 +525,13 @@ void main() {
         expect(after.running, isTrue);
         expect(after.env, contains('KEPT=yes'));
         expect(after.labels['it'], 'one');
+        // Docker writes the same capability with or without the prefix.
+        List<String> capabilities(ContainerDetails c) =>
+            asStringList(c.hostConfig['CapAdd'])
+                .map((name) => name.replaceFirst('CAP_', ''))
+                .toList();
+        expect(capabilities(after), capabilities(before));
         for (final key in [
-          'CapAdd',
           'Memory',
           'RestartPolicy',
           'NetworkMode',

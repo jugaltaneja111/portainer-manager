@@ -38,6 +38,7 @@ class UpdateQueueState {
   const UpdateQueueState({
     this.entries = const [],
     this.handingOver = false,
+    this.unconfirmed = false,
     this.needsApp = false,
     this.error,
   });
@@ -46,6 +47,9 @@ class UpdateQueueState {
 
   /// Requests are on their way to Portainer: leaving now could lose some.
   final bool handingOver;
+
+  /// The server went quiet during that, so some may not have arrived.
+  final bool unconfirmed;
 
   /// The app itself works through the list, so it has to stay open.
   final bool needsApp;
@@ -56,6 +60,7 @@ class UpdateQueueState {
   UpdateQueueState copyWith({
     List<UpdateEntry>? entries,
     bool? handingOver,
+    bool? unconfirmed,
     bool? needsApp,
     Object? error,
     bool clearError = false,
@@ -63,6 +68,7 @@ class UpdateQueueState {
       UpdateQueueState(
         entries: entries ?? this.entries,
         handingOver: handingOver ?? this.handingOver,
+        unconfirmed: unconfirmed ?? this.unconfirmed,
         needsApp: needsApp ?? this.needsApp,
         error: clearError ? null : (error ?? this.error),
       );
@@ -178,7 +184,11 @@ class UpdateQueue extends StateNotifier<UpdateQueueState> {
   Future<void> start(Iterable<String> containerIds) async {
     if (!mounted) return;
     _handingOver++;
-    state = state.copyWith(handingOver: true, clearError: true);
+    state = state.copyWith(
+      handingOver: true,
+      unconfirmed: false,
+      clearError: true,
+    );
     try {
       final scope = await _scope();
       if (scope == null) throw AppError.noEnvironment();
@@ -338,13 +348,14 @@ class UpdateQueue extends StateNotifier<UpdateQueueState> {
   /// Sends every request at once and returns when Portainer should have them.
   Future<void> _handOver(UpdateScope scope, List<UpdateEntry> entries) async {
     if (entries.isEmpty) return;
-    await Future.wait([for (final entry in entries) _send(scope, entry)])
-        .timeout(timings.handOver, onTimeout: () => const <void>[]);
     try {
+      await Future.wait([for (final entry in entries) _send(scope, entry)])
+          .timeout(timings.handOver);
       // A whole round trip on the same way, so the requests got through too.
-      await scope.docker.containers();
+      await scope.docker.containers().timeout(timings.handOver);
     } catch (_) {
       // Looking at the containers later decides.
+      if (mounted) state = state.copyWith(unconfirmed: true);
     }
   }
 
@@ -512,6 +523,9 @@ class UpdateQueue extends StateNotifier<UpdateQueueState> {
       final mine = state.entries.where(scope.owns).toList();
       again = mine.any(_isWatched);
       final containers = await scope.docker.containers();
+      if (state.unconfirmed && _handingOver == 0) {
+        state = state.copyWith(unconfirmed: false);
+      }
       for (final entry in mine) {
         if (_attended.contains(entry.key)) continue;
         var next = judgeUpdate(entry, containers, _clock(), timings);

@@ -128,7 +128,7 @@ void main() {
     queues.clear();
   });
 
-  test('hands the whole list over at once, the tunnel last', () async {
+  test('hands the whole list over at once, proxy and tunnel last', () async {
     final updates = queue();
     final seen = <List<String>>[];
     engine.intercept = (call, options) {
@@ -138,8 +138,9 @@ void main() {
     await updates.start(['c', 'a', 'b']);
     // None has been answered, and nobody waits for one.
     expect(wire.open.keys, unorderedEquals(['a', 'b', 'c']));
-    expect(wire.open.keys.last, 'c');
-    expect(seen[1], unorderedEquals(['a', 'b']));
+    // A web server may be the proxy the app comes through, so it waits too.
+    expect(wire.open.keys.first, 'b');
+    expect(seen[1], ['b']);
     expect(updates.state.handingOver, isFalse);
     expect(updates.state.entries.every((e) => e.isActive), isTrue);
     // And the app pulls nothing itself.
@@ -259,6 +260,21 @@ void main() {
     await settle();
     expect(entry(updates, 'web').phase, UpdatePhase.failed);
     expect(entry(updates, 'web').message, contains('nothing was changed'));
+  });
+
+  test('doesn\'t call the list handed over when the server goes quiet',
+      () async {
+    final updates = queue();
+    engine.intercept = (call, options) =>
+        call == 'GET /containers/json' && wire.open.isNotEmpty
+            ? errorBody(502)
+            : null;
+    await updates.start(['a']);
+    expect(updates.state.handingOver, isFalse);
+    expect(updates.state.unconfirmed, isTrue);
+    engine.intercept = null;
+    await updates.look();
+    expect(updates.state.unconfirmed, isFalse);
   });
 
   test('refuses what Portainer could not bring back', () async {
